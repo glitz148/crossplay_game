@@ -50,6 +50,17 @@ Deploy the Node.js process to a host reachable by both players. The same process
 - Set `HOST` and `PORT` according to the hosting provider.
 - Install with `npm ci` and start with `npm start`; there is no client build step.
 
+### Publish with Render
+
+The included `render.yaml` defines a free Render Node.js web service with HTTPS, WebSocket support, and a `/health` check. Render supplies the `PORT` value automatically.
+
+1. Open the Render Dashboard and choose **New > Blueprint**.
+2. Connect `glitz148/crossplay_game` and select the branch containing `render.yaml`—this pull request branch for testing, or `main` after merging.
+3. Review the free-instance plan and choose **Deploy Blueprint**.
+4. When the deploy finishes, open the `onrender.com` URL shown in the Render Dashboard. That is the playable game link to share with player two.
+
+Free instances can sleep between visits, so the first request after inactivity may take longer. See the [Render Blueprint guide](https://render.com/docs/infrastructure-as-code) for dashboard details.
+
 ## Verification
 
 ```bash
