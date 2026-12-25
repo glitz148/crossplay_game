@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050816">
+  <meta name="description" content="Echoes // Two — an online two-player 3D puzzle-platformer.">
+  <title>Echoes // Two</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="importmap">
+    {"imports":{"three":"/vendor/three/three.module.js"}}
+  </script>
+</head>
+<body>
+  <main id="app">
+    <div id="game-canvas" aria-label="3D game view"></div>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <section id="menu" class="menu-panel" aria-labelledby="game-title">
+      <div class="eyebrow"><span class="status-dot"></span> Online co-op prototype</div>
+      <h1 id="game-title">ECHOES <span>//</span> TWO</h1>
+      <p class="menu-copy">Two travelers. One fractured timeline. Solve the machinery together, steal back the phase crystal, and escape across the broken skyway.</p>
+
+      <label class="field-label" for="player-name">Callsign</label>
+      <input id="player-name" class="text-input" maxlength="16" value="Traveler" autocomplete="nickname" required>
+
+      <button id="create-room" class="button button-primary button-wide" type="button">Create online room</button>
+
+      <div class="divider"><span>or join a traveler</span></div>
+
+      <div class="join-row">
+        <div>
+          <label class="field-label" for="room-code">Room code</label>
+          <input id="room-code" class="text-input code-input" maxlength="5" placeholder="ABC23" autocapitalize="characters" autocomplete="off" spellcheck="false">
+        </div>
+        <button id="join-room" class="button button-secondary" type="button">Join</button>
+      </div>
+
+      <p id="menu-status" class="menu-status" role="status"></p>
+      <p id="menu-error" class="menu-error" role="alert"></p>
+      <div class="menu-controls">
+        <span><kbd>A</kbd><kbd>D</kbd> Move</span>
+        <span><kbd>Space</kbd> Jump</span>
+        <span>Click scene for mouse look</span>
+      </div>
+    </section>
+
+    <section id="hud" class="hud hidden" aria-label="Game status">
+      <header class="topbar">
+        <div class="brand">ECHOES <span>//</span> TWO</div>
+        <div class="room-tools">
+          <span id="connection-status" class="connection-status" data-status="connecting"><span class="status-dot"></span><span id="connection-label">Connecting</span></span>
+          <button id="share-room" class="button button-small" type="button">Room <strong id="current-room">-----</strong></button>
+          <button id="leave-room" class="button button-small button-quiet" type="button">Leave</button>
+        </div>
+      </header>
+
+      <aside class="objective-card glass-card">
+        <p class="eyebrow">Current objective</p>
+        <h2 id="objective-title">Waiting for a second traveler</h2>
+        <p id="objective-detail">Share the invite link to begin.</p>
+        <div id="ability-badge" class="ability-badge">Double jump locked</div>
+      </aside>
+
+      <aside class="players-card glass-card">
+        <p class="eyebrow">Travelers</p>
+        <div id="player-list" class="player-list"></div>
+      </aside>
+
+      <div id="wait-banner" class="wait-banner glass-card">
+        <div>
+          <strong>Waiting for player two</strong>
+          <span>Send the invite link to another device.</span>
+        </div>
+        <button id="share-wait" class="button button-small button-primary" type="button">Copy invite</button>
+      </div>
+
+      <div id="toast" class="toast" role="status"></div>
+      <div id="mouse-hint" class="mouse-hint">Click the scene to lock the mouse · Esc to release</div>
+      <div class="controls-hint">A / D or arrows to move · W / Space to jump · Gamepad supported</div>
+
+      <div class="touch-controls" aria-label="Touch controls">
+        <div class="touch-move">
+          <button class="touch-button" data-control="left" aria-label="Move left">←</button>
+          <button class="touch-button" data-control="right" aria-label="Move right">→</button>
+        </div>
+        <button class="touch-button touch-jump" data-control="jump" aria-label="Jump">JUMP</button>
+      </div>
+
+      <section id="complete-panel" class="complete-panel glass-card hidden" aria-labelledby="complete-title">
+        <p class="eyebrow">Timeline restored</p>
+        <h2 id="complete-title">You escaped together.</h2>
+        <p>The phase crystal is stable. The skyway will remember both of you.</p>
+        <button id="restart-room" class="button button-primary" type="button">Run it back</button>
+      </section>
+    </section>
+
+    <section id="fatal-error" class="menu-panel hidden" role="alert">
+      <h1>WebGL is unavailable</h1>
+      <p class="menu-copy">This browser could not start the 3D renderer. Try a current version of Chrome, Firefox, Safari, or Edge with hardware acceleration enabled.</p>
+    </section>
+  </main>
+
+  <script type="module" src="/js/game.js"></script>
+</body>
+</html>
