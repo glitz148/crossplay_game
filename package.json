@@ -1,0 +1,20 @@
+{
+  "name": "echoes-two-crossplay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A two-player online 3D puzzle-platformer prototype",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "check": "node --check server/index.js && node --check server/app.js && node --check shared/protocol.js && node --check shared/world.js && node --check public/js/game.js && node --check public/js/input.js && node --check public/js/network.js && node --check public/js/scene.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "three": "^0.180.0",
+    "ws": "^8.18.3"
+  }
+}
