@@ -14,9 +14,9 @@ const PUSH_COOLDOWN := 0.3
 const PUSH_RANGE := 96.0
 const BLOCK_MOVE_TIME := 0.18
 const WIN_RETURN_DELAY := 8.0
-const LEVER_DURATION := 6.0
+const LEVER_DURATION := 5.0
 const LEVER_RANGE := 80.0
-const DOOR_TIME := 8.0
+const DOOR_TIME := 5.0
 
 @onready var walls_node: Node2D = $Walls
 @onready var plates_node: Node2D = $Plates

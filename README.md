@@ -34,10 +34,10 @@ Touch controls appear automatically when `DisplayServer.is_touchscreen_available
 | # | Room | Mechanic | Goal |
 |---|---|---|---|
 | 1 | Plate Room | Pressure plates + pushable crates | Press `min(players, plates)` plates simultaneously (crates can hold plates down) |
-| 2 | Lever Room | Timed levers | Pull levers with E/USE so enough are active **at the same time** — each lever resets after 6 s |
+| 2 | Lever Room | Timed levers | Pull levers with E/USE so enough are active **at the same time** — each lever resets after 5 s |
 | 3 | Color Room | Color-matched plates | Every player must stand on the plate matching **their own color** at the same time |
 | 4 | Sequence Room | Ordered plates | Step on plates in order 1→2→3→4; stepping on a wrong plate resets progress |
-| 5 | Timed Room | Timed door | Pull a lever to open the door for 8 s — everyone must reach the goal before it shuts |
+| 5 | Timed Room | Timed door | Pull a lever to open the door for 5 s — everyone must reach the goal before it shuts |
 
 The door **latches open** once triggered (except room 5, where it closes on the timer). The win condition in every room: **all players inside the green goal zone** while the door is open. After each room the team auto-advances to the next one; after room 5 everyone returns to the lobby.
 
