@@ -4,6 +4,7 @@ const TILE := 64
 const BOOST_RADIUS := 28.0
 const BOOST_MULTIPLIER := 1.5
 const PORTAL_RADIUS := 26.0
+const CONVEYOR_RADIUS := 30.0
 const THEMES := [
 	{
 		"name": "Harbor",
@@ -54,6 +55,7 @@ var theme_name := ""
 var world_rect := Rect2()
 var goal_rect := Rect2()
 var boost_pads: Array = []
+var conveyors: Array = []
 var portal_pairs: Array = []
 var decor: Array = []
 var feature_cells: Dictionary = {}
@@ -64,6 +66,7 @@ var switch_gate_open := true
 var button_gate_open := true
 var spinner_data: Array = []
 var spinner_angles: Array = []
+var chaser_positions: Array = []
 
 
 func setup(room: Dictionary, index: int, p_goal_rect: Rect2) -> void:
@@ -74,6 +77,7 @@ func setup(room: Dictionary, index: int, p_goal_rect: Rect2) -> void:
 	goal_rect = p_goal_rect
 	world_rect = Rect2(0, 0, grid[0].length() * TILE, grid.size() * TILE)
 	boost_pads.clear()
+	conveyors.clear()
 	portal_pairs.clear()
 	feature_cells.clear()
 	for def in room.get("boosts", []):
@@ -84,6 +88,16 @@ func setup(room: Dictionary, index: int, p_goal_rect: Rect2) -> void:
 		boost_pads.append({
 			"position": _tile_center(tile),
 			"direction": Vector2(dir[0], dir[1]).normalized(),
+		})
+	for def in room.get("conveyors", []):
+		var cell: Array = def["cell"]
+		var dir: Array = def["dir"]
+		var tile := Vector2i(cell[0], cell[1])
+		feature_cells[tile] = true
+		conveyors.append({
+			"position": _tile_center(tile),
+			"direction": Vector2(dir[0], dir[1]).normalized(),
+			"strength": float(def.get("strength", 80.0)),
 		})
 	for def in room.get("portals", []):
 		var a: Array = def["a"]
@@ -110,6 +124,14 @@ func speed_multiplier_at(pos: Vector2) -> float:
 		if pos.distance_to(pad["position"]) <= BOOST_RADIUS:
 			return BOOST_MULTIPLIER
 	return 1.0
+
+
+func conveyor_velocity_at(pos: Vector2) -> Vector2:
+	var force := Vector2.ZERO
+	for belt in conveyors:
+		if pos.distance_to(belt["position"]) <= CONVEYOR_RADIUS:
+			force += belt["direction"] * float(belt["strength"])
+	return force.limit_length(150.0)
 
 
 func portal_target_at(pos: Vector2):
@@ -140,6 +162,11 @@ func set_objectives(states: Array, remaining: Array) -> void:
 func set_spinners(data: Array, angles: Array) -> void:
 	spinner_data = data
 	spinner_angles = angles
+	queue_redraw()
+
+
+func set_chasers(positions: Array) -> void:
+	chaser_positions = positions
 	queue_redraw()
 
 
@@ -221,6 +248,8 @@ func _draw() -> void:
 		draw_rect(goal_rect, Color(0.18, 0.9, 0.5, 0.95), false, 3.0)
 	for item in decor:
 		_draw_decor(item)
+	for belt in conveyors:
+		_draw_conveyor(belt)
 	for pad in boost_pads:
 		_draw_boost_pad(pad)
 	for pair in portal_pairs:
@@ -229,11 +258,42 @@ func _draw() -> void:
 	for i in range(spinner_data.size()):
 		if i < spinner_angles.size():
 			_draw_spinner(spinner_data[i], float(spinner_angles[i]))
+	for pos in chaser_positions:
+		_draw_chaser(pos)
 	for i in range(14):
 		var mx := fposmod(float(i * 83 + room_index * 37), world_rect.size.x)
 		var my := fposmod(float(i * 47 + room_index * 61) + sin(elapsed * 0.4 + i) * 18.0, world_rect.size.y)
 		var alpha := 0.08 + (sin(elapsed * 1.3 + i) + 1.0) * 0.025
 		draw_circle(Vector2(mx, my), 1.5, Color(1, 1, 1, alpha))
+
+
+func _draw_conveyor(belt: Dictionary) -> void:
+	var pos: Vector2 = belt["position"]
+	var direction: Vector2 = belt["direction"]
+	var perpendicular := Vector2(-direction.y, direction.x)
+	var rect := Rect2(pos - Vector2(28, 28), Vector2(56, 56))
+	draw_rect(rect, Color(0.2, 0.85, 0.55, 0.12))
+	draw_rect(rect, Color(0.35, 0.95, 0.65, 0.65), false, 2.0)
+	for i in range(3):
+		var shift := fposmod(elapsed * 30.0 + i * 18.0, 42.0) - 21.0
+		var center := pos + direction * shift
+		var tip := center + direction * 7.0
+		draw_line(center - direction * 5.0 + perpendicular * 8.0, tip, Color("63e6a4"), 3.0, true)
+		draw_line(center - direction * 5.0 - perpendicular * 8.0, tip, Color("63e6a4"), 3.0, true)
+
+
+func _draw_chaser(pos: Vector2) -> void:
+	var pulse := 1.0 + sin(elapsed * 6.0 + pos.x * 0.02) * 0.08
+	var points := PackedVector2Array([
+		pos + Vector2(0, -17) * pulse,
+		pos + Vector2(17, 0) * pulse,
+		pos + Vector2(0, 17) * pulse,
+		pos + Vector2(-17, 0) * pulse,
+	])
+	draw_colored_polygon(points, Color("b967ff"))
+	draw_polyline(PackedVector2Array([points[0], points[1], points[2], points[3], points[0]]), Color("f0d5ff"), 2.0, true)
+	draw_circle(pos, 5.0, Color.WHITE)
+	draw_arc(pos, 23.0, elapsed * 2.0, elapsed * 2.0 + PI * 1.4, 24, Color(0.75, 0.4, 1.0, 0.45), 2.0, true)
 
 
 func _draw_spinner(data: Dictionary, angle: float) -> void:

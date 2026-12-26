@@ -51,13 +51,15 @@ func _physics_process(delta: float) -> void:
 			if TouchInput.enabled:
 				dir = (dir + TouchInput.move_vector).limit_length(1.0)
 			var multiplier := 1.0
+			var conveyor := Vector2.ZERO
 			if game != null:
 				multiplier = game.speed_multiplier_at(position)
+				conveyor = game.conveyor_velocity_at(position)
 			var is_boosted := multiplier > 1.0
 			if is_boosted != boosted:
 				boosted = is_boosted
 				queue_redraw()
-			velocity = dir * SPEED * multiplier
+			velocity = dir * SPEED * multiplier + conveyor
 			move_and_slide()
 			sync_timer += delta
 			if sync_timer >= SYNC_INTERVAL and game != null and NetworkManager.is_online():

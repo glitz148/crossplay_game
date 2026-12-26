@@ -20,6 +20,12 @@ const OBJECTIVE_DISTANCE := 30.0
 const BUTTON_DURATION := 6.0
 const BUTTON_SYNC_INTERVAL := 0.1
 const SPINNER_HIT_DISTANCE := 22.0
+const CHASER_HIT_DISTANCE := 28.0
+const CHASER_RADIUS := 14.0
+const CHASER_SPAWN_SAFE_RADIUS := 120.0
+const CHASER_LEASH_RADIUS := 384.0
+const CHASER_GOAL_MARGIN := 24.0
+const CHASER_REPATH_INTERVAL := 0.25
 
 @onready var features_node = $Features
 @onready var walls_node: Node2D = $Walls
@@ -45,6 +51,10 @@ var enemy_sync_timer := 0.0
 var spinner_data: Array = []
 var spinner_angles: Array = []
 var spinner_targets: Array = []
+
+var chaser_data: Array = []
+var chaser_positions: Array = []
+var chaser_targets: Array = []
 
 var coins: Array = []
 var coin_positions: Array = []
@@ -89,6 +99,7 @@ func _ready() -> void:
 	features_node.setup(room, room_index, goal_rect)
 	_build_walls()
 	_build_spinners(room.get("spinners", []))
+	_build_chasers(room.get("chasers", []))
 	_initialize_objectives()
 	_apply_objectives()
 	_build_enemies(room.get("enemies", []))
@@ -108,6 +119,7 @@ func _physics_process(delta: float) -> void:
 	if NetworkManager.is_host:
 		enemy_time += delta
 		_update_spinners()
+		_update_chasers(delta)
 		_update_button_remaining()
 		for i in range(enemies.size()):
 			enemy_positions[i] = _enemy_pos(enemy_data[i], enemy_time)
@@ -118,6 +130,8 @@ func _physics_process(delta: float) -> void:
 			NetworkManager.broadcast_rpc(self, "sync_enemies", [PackedVector2Array(enemy_positions)])
 			if not spinner_data.is_empty():
 				NetworkManager.broadcast_rpc(self, "sync_spinners", [PackedFloat32Array(spinner_angles)])
+			if not chaser_data.is_empty():
+				NetworkManager.broadcast_rpc(self, "sync_chasers", [PackedVector2Array(chaser_positions)])
 		if not solved:
 			_check_objectives()
 			_check_portals()
@@ -147,6 +161,11 @@ func _physics_process(delta: float) -> void:
 				if i < spinner_targets.size():
 					spinner_angles[i] = lerp_angle(float(spinner_angles[i]), float(spinner_targets[i]), clampf(delta * 12.0, 0.0, 1.0))
 			features_node.set_spinners(spinner_data, spinner_angles)
+		if not chaser_data.is_empty():
+			for i in range(chaser_positions.size()):
+				if i < chaser_targets.size():
+					chaser_positions[i] = chaser_positions[i].lerp(chaser_targets[i], clampf(delta * 12.0, 0.0, 1.0))
+			features_node.set_chasers(chaser_positions)
 		for i in range(button_remaining.size()):
 			button_remaining[i] = maxf(0.0, float(button_remaining[i]) - delta)
 		_apply_objectives()
@@ -238,6 +257,142 @@ func _spinner_hit(pos: Vector2) -> bool:
 	return false
 
 
+func _build_chasers(defs: Array) -> void:
+	for def in defs:
+		var cell: Array = def["cell"]
+		var spawn := _tile_center(Vector2i(cell[0], cell[1]))
+		chaser_data.append({
+			"spawn": spawn,
+			"speed": float(def.get("speed", 80.0)),
+			"path": [],
+			"target_cell": Vector2i(-1, -1),
+			"repath": 0.0,
+		})
+		chaser_positions.append(spawn)
+		chaser_targets.append(spawn)
+	features_node.set_chasers(chaser_positions)
+
+
+func _update_chasers(delta: float) -> void:
+	if chaser_data.is_empty():
+		return
+	for i in range(chaser_data.size()):
+		var data: Dictionary = chaser_data[i]
+		data["repath"] = maxf(0.0, float(data["repath"]) - delta)
+		var current: Vector2 = chaser_positions[i]
+		var target := _chaser_target(i, current)
+		var target_cell := _chaser_cell(target)
+		if float(data["repath"]) <= 0.0 or target_cell != data["target_cell"]:
+			data["path"] = _chaser_path(current, target)
+			data["target_cell"] = target_cell
+			data["repath"] = CHASER_REPATH_INTERVAL
+		var path: Array = data["path"]
+		while not path.is_empty() and current.distance_to(path[0]) < 5.0:
+			path.pop_front()
+		if not path.is_empty():
+			var waypoint: Vector2 = path[0]
+			var offset := waypoint - current
+			var motion := offset.normalized() * minf(float(data["speed"]) * delta, offset.length())
+			var next := current + motion
+			if _chaser_can_occupy(next):
+				current = next
+			else:
+				var horizontal := current + Vector2(motion.x, 0.0)
+				if _chaser_can_occupy(horizontal):
+					current = horizontal
+				var vertical := current + Vector2(0.0, motion.y)
+				if _chaser_can_occupy(vertical):
+					current = vertical
+		chaser_positions[i] = current
+	features_node.set_chasers(chaser_positions)
+
+
+func _chaser_target(index: int, current: Vector2) -> Vector2:
+	var spawn: Vector2 = chaser_data[index]["spawn"]
+	if current.distance_to(spawn) > CHASER_LEASH_RADIUS:
+		return spawn
+	var target := spawn
+	var best_distance := INF
+	for player in players_node.get_children():
+		var player_pos := _server_view_position(player)
+		if _chaser_safe_zone_contains(player_pos):
+			continue
+		var distance := current.distance_to(player_pos)
+		if distance < best_distance:
+			best_distance = distance
+			target = player_pos
+	return target
+
+
+func _chaser_cell(pos: Vector2) -> Vector2i:
+	return Vector2i(floori(pos.x / TILE), floori(pos.y / TILE))
+
+
+func _chaser_cell_walkable(cell: Vector2i) -> bool:
+	if cell.x < 0 or cell.y < 0 or cell.y >= grid.size() or cell.x >= grid[cell.y].length():
+		return false
+	var value: String = grid[cell.y][cell.x]
+	if value == "#" or value == "D" or value == "E":
+		return false
+	return _chaser_can_occupy(_tile_center(cell))
+
+
+func _chaser_path(start_pos: Vector2, target_pos: Vector2) -> Array:
+	var start := _chaser_cell(start_pos)
+	var target := _chaser_cell(target_pos)
+	if start == target or not _chaser_cell_walkable(target):
+		return []
+	var queue: Array[Vector2i] = [start]
+	var came_from: Dictionary = {start: start}
+	var found := false
+	while not queue.is_empty():
+		var current: Vector2i = queue.pop_front()
+		if current == target:
+			found = true
+			break
+		for direction in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var next: Vector2i = current + direction
+			if came_from.has(next) or not _chaser_cell_walkable(next):
+				continue
+			came_from[next] = current
+			queue.append(next)
+	if not found:
+		return []
+	var path: Array = []
+	var cursor := target
+	while cursor != start:
+		path.push_front(_tile_center(cursor))
+		cursor = came_from[cursor]
+	return path
+
+
+func _chaser_can_occupy(pos: Vector2) -> bool:
+	if not world_rect.grow(-CHASER_RADIUS).has_point(pos):
+		return false
+	var min_tile := Vector2i(floori((pos.x - CHASER_RADIUS) / TILE), floori((pos.y - CHASER_RADIUS) / TILE))
+	var max_tile := Vector2i(floori((pos.x + CHASER_RADIUS) / TILE), floori((pos.y + CHASER_RADIUS) / TILE))
+	for y in range(min_tile.y, max_tile.y + 1):
+		for x in range(min_tile.x, max_tile.x + 1):
+			if x < 0 or y < 0 or y >= grid.size() or x >= grid[y].length():
+				return false
+			var cell: String = grid[y][x]
+			if cell != "#" and cell != "D" and cell != "E":
+				continue
+			var rect := Rect2(Vector2(x, y) * TILE, Vector2(TILE, TILE))
+			var closest := Vector2(clampf(pos.x, rect.position.x, rect.end.x), clampf(pos.y, rect.position.y, rect.end.y))
+			if pos.distance_squared_to(closest) < CHASER_RADIUS * CHASER_RADIUS:
+				return false
+	return not _chaser_safe_zone_contains(pos)
+
+
+func _chaser_safe_zone_contains(pos: Vector2) -> bool:
+	for spawn in player_spawn.values():
+		var spawn_pos: Vector2 = spawn
+		if pos.distance_to(spawn_pos) < CHASER_SPAWN_SAFE_RADIUS:
+			return true
+	return goal_rect.grow(CHASER_GOAL_MARGIN).has_point(pos)
+
+
 func _build_enemies(defs: Array) -> void:
 	for i in range(defs.size()):
 		var def: Dictionary = defs[i]
@@ -321,7 +476,7 @@ func _build_hud() -> void:
 	var hint := Label.new()
 	hint.position = Vector2(16, 682)
 	hint.add_theme_font_size_override("font_size", 16)
-	hint.text = "WASD / joystick    Cyan: boost    Purple: portal    Lava/spinners kill    Switches/buttons open gates    Death resets coins"
+	hint.text = "WASD/joystick  Cyan boost  Green conveyor  Purple chasers  Lava/spinners kill  Switches/buttons open gates  Death resets coins"
 	layer.add_child(hint)
 	var leave_button := Button.new()
 	leave_button.text = "Leave Game"
@@ -431,6 +586,13 @@ func _check_deaths() -> void:
 				break
 		if killed:
 			continue
+		for chaser_pos in chaser_positions:
+			if pos.distance_to(chaser_pos) < CHASER_HIT_DISTANCE:
+				_kill_player(peer_id)
+				killed = true
+				break
+		if killed:
+			continue
 		if _spinner_hit(pos):
 			_kill_player(peer_id)
 
@@ -467,6 +629,10 @@ func _reset_coins() -> void:
 
 func speed_multiplier_at(pos: Vector2) -> float:
 	return features_node.speed_multiplier_at(pos)
+
+
+func conveyor_velocity_at(pos: Vector2) -> Vector2:
+	return features_node.conveyor_velocity_at(pos)
 
 
 func _check_portals() -> void:
@@ -645,6 +811,11 @@ func sync_spinners(angles: PackedFloat32Array) -> void:
 	spinner_targets = Array(angles)
 
 
+@rpc("authority", "call_remote", "unreliable")
+func sync_chasers(positions: PackedVector2Array) -> void:
+	chaser_targets = Array(positions)
+
+
 @rpc("authority", "call_remote", "reliable")
 func respawn_me(pos: Vector2) -> void:
 	if local_player != null:
@@ -741,6 +912,7 @@ func request_snapshot() -> void:
 		"switches": switch_states.duplicate(),
 		"buttons": PackedFloat32Array(button_remaining),
 		"spinners": PackedFloat32Array(spinner_angles),
+		"chasers": PackedVector2Array(chaser_positions),
 		"deaths": deaths,
 		"solved": solved,
 	})
@@ -754,6 +926,9 @@ func sync_snapshot(snapshot: Dictionary) -> void:
 	spinner_targets = Array(snapshot.get("spinners", PackedFloat32Array()))
 	spinner_angles = spinner_targets.duplicate()
 	features_node.set_spinners(spinner_data, spinner_angles)
+	chaser_targets = Array(snapshot.get("chasers", PackedVector2Array()))
+	chaser_positions = chaser_targets.duplicate()
+	features_node.set_chasers(chaser_positions)
 	deaths = snapshot["deaths"]
 	solved = snapshot["solved"]
 	_apply_coins()

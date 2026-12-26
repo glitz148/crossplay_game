@@ -132,11 +132,65 @@ func _first_room_with(cell: String) -> int:
 	return -1
 
 
+func _internal_pillars(room: int) -> int:
+	var grid: Array = LevelDataScript.ROOMS[room]["grid"]
+	var count := 0
+	for y in range(1, grid.size() - 1):
+		for x in range(1, grid[y].length() - 1):
+			if grid[y][x] == "#":
+				count += 1
+	return count
+
+
+func _first_conveyor_room() -> int:
+	for i in range(LevelDataScript.ROOMS.size()):
+		if not LevelDataScript.ROOMS[i].get("conveyors", []).is_empty():
+			return i
+	return -1
+
+
+func _first_chaser_room() -> int:
+	for i in range(LevelDataScript.ROOMS.size()):
+		if not LevelDataScript.ROOMS[i].get("chasers", []).is_empty():
+			return i
+	return -1
+
+
+func _chaser_positions_changed(game, start: Array) -> bool:
+	if game.chaser_positions.size() != start.size():
+		return true
+	for i in range(start.size()):
+		var previous: Vector2 = start[i]
+		if game.chaser_positions[i].distance_to(previous) > 5.0:
+			return true
+	return false
+
+
 func _first_spinner_room() -> int:
 	for i in range(LevelDataScript.ROOMS.size()):
 		if not LevelDataScript.ROOMS[i].get("spinners", []).is_empty():
 			return i
 	return -1
+
+
+func _chaser_lure_pos(game) -> Vector2:
+	var offsets := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for coin in game.coin_positions:
+		var coin_pos: Vector2 = coin
+		var coin_cell: Vector2i = game._chaser_cell(coin_pos)
+		for offset in offsets:
+			var cell: Vector2i = coin_cell + offset
+			if not game._chaser_cell_walkable(cell):
+				continue
+			var candidate := Vector2(cell) * 64.0 + Vector2(32, 32)
+			var near_coin := false
+			for other in game.coin_positions:
+				if candidate.distance_to(other) < 48.0:
+					near_coin = true
+					break
+			if not near_coin and game.conveyor_velocity_at(candidate) == Vector2.ZERO:
+				return candidate
+	return game.chaser_positions[0]
 
 
 func _spinner_angles_changed(game, start: Array) -> bool:
@@ -197,16 +251,18 @@ func _goal_pos(game) -> Vector2:
 	return _tile_center(_goal_cell(game))
 
 
-func _walkable(game, cell: Vector2i) -> bool:
+func _walkable(game, cell: Vector2i, safe_route: bool = true) -> bool:
 	if cell.x < 0 or cell.y < 0 or cell.y >= game.grid.size() or cell.x >= game.grid[cell.y].length():
 		return false
 	var value: String = game.grid[cell.y][cell.x]
-	return value != "#" and value != "D" and value != "E" and value != "L"
+	if value == "#":
+		return false
+	return not safe_route or (value != "D" and value != "E" and value != "L")
 
 
-func _find_path(game, start_pos: Vector2, target: Vector2i) -> Array:
+func _find_path(game, start_pos: Vector2, target: Vector2i, safe_route: bool = true) -> Array:
 	var start := _position_cell(start_pos)
-	if not _walkable(game, start) or not _walkable(game, target):
+	if not _walkable(game, start, safe_route) or not _walkable(game, target, safe_route):
 		return []
 	var queue: Array[Vector2i] = [start]
 	var came_from: Dictionary = {start: start}
@@ -218,7 +274,7 @@ func _find_path(game, start_pos: Vector2, target: Vector2i) -> Array:
 			break
 		for direction in DIRECTIONS:
 			var next: Vector2i = current + direction
-			if came_from.has(next) or not _walkable(game, next):
+			if came_from.has(next) or not _walkable(game, next, safe_route):
 				continue
 			came_from[next] = current
 			queue.append(next)
@@ -274,17 +330,23 @@ func _validate_room(game, room: int) -> bool:
 	ok = _check(game.features_node.boost_pads.size() == LevelDataScript.ROOMS[room].get("boosts", []).size(), "room %d boost count" % (room + 1)) and ok
 	ok = _check(game.features_node.portal_pairs.size() == LevelDataScript.ROOMS[room].get("portals", []).size(), "room %d portal count" % (room + 1)) and ok
 	ok = _check(game.spinner_data.size() == LevelDataScript.ROOMS[room].get("spinners", []).size(), "room %d spinner count" % (room + 1)) and ok
+	ok = _check(game.chaser_data.size() == LevelDataScript.ROOMS[room].get("chasers", []).size(), "room %d chaser count" % (room + 1)) and ok
+	ok = _check(game.features_node.conveyors.size() == LevelDataScript.ROOMS[room].get("conveyors", []).size(), "room %d conveyor count" % (room + 1)) and ok
+	ok = _check(_internal_pillars(room) == 32, "room %d has a 32-pillar maze layout" % (room + 1)) and ok
 	ok = _check(game.lava_positions.size() == _expected_cells(room, "L"), "room %d lava count" % (room + 1)) and ok
 	ok = _check(game.switch_positions.size() == _expected_cells(room, "S"), "room %d switch count" % (room + 1)) and ok
 	ok = _check(game.button_positions.size() == _expected_cells(room, "B"), "room %d button count" % (room + 1)) and ok
 	ok = _check(game.gate_bodies.size() == _expected_cells(room, "D") + _expected_cells(room, "E"), "room %d gate count" % (room + 1)) and ok
 	ok = _check(game.walls_node.get_child_count() == _expected_cells(room, "#") + _expected_cells(room, "D") + _expected_cells(room, "E"), "room %d wall collision count" % (room + 1)) and ok
-	if LevelDataScript.ROOMS[room]["mechanic"] == "maze":
-		var goal := _goal_cell(game)
-		for spawn in game.player_spawn.values():
-			ok = _check(not _find_path(game, spawn, goal).is_empty(), "room %d maze spawn reaches goal" % (room + 1)) and ok
-		for coin in game.coin_positions:
-			ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(coin)).is_empty(), "room %d maze coin is reachable" % (room + 1)) and ok
+	var goal := _goal_cell(game)
+	for spawn in game.player_spawn.values():
+		ok = _check(not _find_path(game, spawn, goal, false).is_empty(), "room %d pillar route reaches goal" % (room + 1)) and ok
+	for coin in game.coin_positions:
+		ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(coin), false).is_empty(), "room %d pillar route reaches coin" % (room + 1)) and ok
+	for objective in game.switch_positions:
+		ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(objective), false).is_empty(), "room %d pillar route reaches switch" % (room + 1)) and ok
+	for objective in game.button_positions:
+		ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(objective), false).is_empty(), "room %d pillar route reaches button" % (room + 1)) and ok
 	return ok
 
 
@@ -392,6 +454,8 @@ func _run_host() -> void:
 		var action_ok := false
 		if room == 0:
 			action_ok = await _host_move(game, room)
+		elif not LevelDataScript.ROOMS[room].get("conveyors", []).is_empty() or not LevelDataScript.ROOMS[room].get("chasers", []).is_empty():
+			action_ok = await _host_new_mechanics(game, room)
 		elif not LevelDataScript.ROOMS[room].get("spinners", []).is_empty():
 			action_ok = await _host_spinners(game, room)
 		elif mechanic == "maze":
@@ -459,6 +523,86 @@ func _host_switches(game, room: int) -> bool:
 	var events_ok := await _wait_events("switches_done", room, 20.0)
 	var host_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 5.0)
 	return _check(events_ok and host_done, "two remote clients activate permanent switches and all four peers see gates in room %d" % (room + 1))
+
+
+func _host_new_mechanics(game, room: int) -> bool:
+	var ok := true
+	if not game.features_node.conveyors.is_empty():
+		var conveyor_ok: bool = await _host_conveyors(game, room)
+		ok = conveyor_ok and ok
+	if not ok:
+		return false
+	if not game.chaser_data.is_empty():
+		var chaser_ok: bool = await _host_chasers(game, room)
+		ok = chaser_ok and ok
+	if not ok:
+		return false
+	if not game.spinner_data.is_empty():
+		var spinner_ok: bool = await _host_spinners(game, room)
+		ok = spinner_ok and ok
+	return ok
+
+
+func _host_conveyors(game, room: int) -> bool:
+	var assignments: Dictionary = {}
+	for i in range(client_peers.size()):
+		assignments[client_peers[i]] = i % game.features_node.conveyors.size()
+	var belt: Dictionary = game.features_node.conveyors[0]
+	var belt_pos: Vector2 = belt["position"]
+	var force: Vector2 = game.conveyor_velocity_at(belt_pos)
+	game.local_player.position = belt_pos
+	_command("conveyor", {"room": room, "assignments": assignments})
+	var pushed: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(belt_pos) > 12.0, 3.0)
+	var events_ok := await _wait_events("conveyor_done", room, 8.0)
+	var direction_ok: bool = is_instance_valid(game) and game.local_player != null and (game.local_player.position - belt_pos).dot(force.normalized()) > 12.0
+	var ok := _check(force.length() > 0.0 and pushed and direction_ok and events_ok, "all four peers feel conveyor force in room %d" % (room + 1))
+	var ack_ok := await _host_ack(game, room)
+	return ok and ack_ok
+
+
+func _host_chasers(game, room: int) -> bool:
+	game.local_player.position = _chaser_lure_pos(game)
+	var chaser_start: Array = game.chaser_positions.duplicate()
+	_command("chaser_move", {"room": room})
+	var host_moved: bool = await _poll(func() -> bool: return is_instance_valid(game) and _chaser_positions_changed(game, chaser_start), 4.0)
+	var moved_events := await _wait_events("chaser_moved", room, 8.0)
+	var geometry: bool = game._chaser_can_occupy(game.chaser_positions[0]) and not game._chaser_can_occupy(Vector2(32, 32)) and not game._chaser_can_occupy(_safe_pos(game)) and not game._chaser_can_occupy(game.goal_rect.get_center())
+	var ok := _check(host_moved and moved_events and geometry, "all four peers see chasers pursue while respecting walls and safe zones in room %d" % (room + 1))
+	if not ok:
+		return false
+	if room != _first_chaser_room():
+		return await _host_ack(game, room)
+	var route: Array = game._chaser_path(game.chaser_positions[0], game.coin_positions[0])
+	var route_ok := not route.is_empty()
+	for waypoint in route:
+		route_ok = game._chaser_can_occupy(waypoint) and route_ok
+	ok = _check(route_ok, "chaser pathfinding routes through the pillar maze") and ok
+	if not ok:
+		return false
+	var speed: float = game.chaser_data[0]["speed"]
+	game.chaser_data[0]["speed"] = 0.0
+	var chaser_pos: Vector2 = game.chaser_positions[0]
+	game.local_player.position = game.coin_positions[0]
+	_command("chaser_prepare", {"room": room})
+	var coin_ready: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.coin_collected.size() > 0 and game.coin_collected[0], 5.0)
+	var prepared := await _wait_events("chaser_prepared", room, 8.0)
+	if not _check(coin_ready and prepared, "team readies a collected coin for the remote chaser death"):
+		game.chaser_data[0]["speed"] = speed
+		return false
+	game.local_player.position = _safe_pos(game)
+	var victim := client_peers[2]
+	var baseline: int = game.deaths
+	_prepare_host_room(game)
+	game.invuln_until[victim] = 0.0
+	_command("chaser_die", {"room": room, "victim": victim, "baseline": baseline, "position": chaser_pos})
+	var died: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	game.chaser_data[0]["speed"] = speed
+	_prepare_host_room(game)
+	var reset_events := await _wait_events("chaser_reset", room, 10.0)
+	var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_player_at_spawn(game, victim), 5.0)
+	ok = _check(died and game.deaths == baseline + 1, "remote client dies once on a chaser and resets the team coin")
+	ok = _check(reset_events and respawned, "all four peers see the chaser coin reset and victim respawn") and ok
+	return ok
 
 
 func _host_spinners(game, room: int) -> bool:
@@ -582,6 +726,14 @@ func _run_client() -> void:
 				await _client_maze(room)
 			"switches":
 				await _client_switches(room, data)
+			"conveyor":
+				await _client_conveyor(room, data)
+			"chaser_move":
+				await _client_chaser_move(room)
+			"chaser_prepare":
+				await _client_chaser_prepare(room)
+			"chaser_die":
+				await _client_chaser_die(room, data)
 			"spinner_rotate":
 				await _client_spinner_rotate(room)
 			"spinner_prepare":
@@ -668,6 +820,52 @@ func _client_switches(room: int, data: Dictionary) -> void:
 	var permanent: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 3.0)
 	ok = _check(permanent, "client sees switches remain active after leaving in room %d" % (room + 1)) and ok
 	_send_event("switches_done", room, ok)
+
+
+func _client_conveyor(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var assignments: Dictionary = data["assignments"]
+	var belt_index := int(assignments.get(multiplayer.get_unique_id(), 0))
+	var belt: Dictionary = game.features_node.conveyors[belt_index]
+	var belt_pos: Vector2 = belt["position"]
+	var force: Vector2 = game.conveyor_velocity_at(belt_pos)
+	game.local_player.position = belt_pos
+	var pushed: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(belt_pos) > 12.0, 3.0)
+	var direction_ok: bool = is_instance_valid(game) and game.local_player != null and (game.local_player.position - belt_pos).dot(force.normalized()) > 12.0
+	var ok := _check(force.length() > 0.0 and pushed and direction_ok, "client feels conveyor force in room %d" % (room + 1))
+	_send_event("conveyor_done", room, ok)
+
+
+func _client_chaser_move(room: int) -> void:
+	var game = main_node.game
+	var chaser_start: Array = game.chaser_positions.duplicate()
+	var moved: bool = await _poll(func() -> bool: return is_instance_valid(game) and _chaser_positions_changed(game, chaser_start), 4.0)
+	var ok := _check(moved, "client sees chasers pursue in room %d" % (room + 1))
+	_send_event("chaser_moved", room, ok)
+
+
+func _client_chaser_prepare(room: int) -> void:
+	var game = main_node.game
+	game.local_player.position = _safe_pos(game)
+	await get_tree().create_timer(0.35).timeout
+	_send_event("chaser_prepared", room, true)
+
+
+func _client_chaser_die(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var my_id := multiplayer.get_unique_id()
+	var victim := int(data["victim"])
+	var baseline := int(data["baseline"])
+	if my_id == victim:
+		game.local_player.position = data["position"]
+	else:
+		game.local_player.position = _safe_pos(game)
+	var reset: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	var ok := _check(reset, "client sees chaser death reset the team coin")
+	if my_id == victim:
+		var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(_safe_pos(game)) <= 20.0, 5.0)
+		ok = _check(respawned, "chaser victim respawns at its spawn point") and ok
+	_send_event("chaser_reset", room, ok)
 
 
 func _client_spinner_rotate(room: int) -> void:
