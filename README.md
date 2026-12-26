@@ -1,45 +1,65 @@
-# Crossplay Game — Co-op Puzzle Prototype (Godot 4)
+# Crossplay Game — World's Hardest Game style Co-op Dodge (Godot 4)
 
-A top-down 2D cooperative puzzle game for **up to 4 players**, built with **Godot 4** (GDScript, no plugins, no external assets). One player hosts a session over LAN; everyone else joins by IP. Five puzzle rooms, each with a different co-op mechanic, played back-to-back. **Touchscreen supported**: on touch devices an on-screen joystick and USE button appear automatically.
+A top-down 2D cooperative dodging game for **up to 4 players**, inspired by *World's Hardest Game*. Built with **Godot 4** (GDScript, no plugins, no external assets — all visuals are drawn in code).
+
+Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN; everyone else joins by IP. **Touchscreen supported** (on-screen joystick).
 
 ## Requirements
 
-- **Godot 4.8** (standard build, not .NET). Newer 4.x versions also work — just open the project and let Godot upgrade it.
-- No assets needed: all visuals are drawn in code.
+- **Godot 4.7+** (standard build, not .NET). Verified on **4.7.1** and **4.8**.
+- No assets needed.
 
 ## Run it
 
 1. Open Godot → **Import** → select `project.godot` → **Import & Edit**.
-2. Press **F5** to run.
+2. Press **F5**.
 3. In the lobby:
    - **Host:** enter your name → **Host Game**. The status line shows your LAN IP(s) — share one with the other players.
    - **Everyone else:** enter the host's IP → **Join Game**.
-   - **Host:** press **Start Game** (solo start is allowed for testing).
-4. To test on one machine: host, then run a second instance and join via `127.0.0.1`.
-5. Complete all five rooms as a team; after the last room everyone returns to the lobby.
+   - **Host:** press **Start Game** (solo start is allowed for practice).
+4. Survive all 20 rooms; after the last one everyone returns to the lobby.
+5. Same-machine test: host, then run a second instance and join via `127.0.0.1`.
 
 ## Controls
 
 | Action | Keyboard | Touchscreen |
 |---|---|---|
 | Move | WASD / arrow keys | Virtual joystick (bottom-left) |
-| Interact (levers) | E | USE button (bottom-right) |
-| Push crates | Walk into them | Walk into them with the joystick |
-| Lobby UI | Mouse | Tap (touch → mouse emulation is enabled) |
+| Lobby UI | Mouse | Tap (touch → mouse emulation enabled) |
 
-Touch controls appear automatically when `DisplayServer.is_touchscreen_available()` is true (phones, tablets, touch laptops) or on mobile exports. The project is set to landscape orientation for handheld devices.
+Touch controls appear automatically on touch devices / mobile exports. Landscape orientation is set for handhelds.
 
-## The five rooms
+## The 20 levels
 
-| # | Room | Mechanic | Goal |
-|---|---|---|---|
-| 1 | Plate Room | Pressure plates + pushable crates | Press `min(players, plates)` plates simultaneously (crates can hold plates down) |
-| 2 | Lever Room | Timed levers | Pull levers with E/USE so enough are active **at the same time** — each lever resets after 5 s |
-| 3 | Color Room | Color-matched plates | Every player must stand on the plate matching **their own color** at the same time |
-| 4 | Sequence Room | Ordered plates | Step on plates in order 1→2→3→4; stepping on a wrong plate resets progress |
-| 5 | Timed Room | Timed door | Pull a lever to open the door for 5 s — everyone must reach the goal before it shuts |
+| # | Room | Enemies | Coins | Max speed |
+|---|---|---|---|---|
+| 1 | Warm Up | 6 | 0 | 144 |
+| 2 | Crossfire | 9 | 2 | 156 |
+| 3 | Pillars | 9 | 3 | 192 |
+| 4 | Orbit | 12 | 4 | 204 |
+| 5 | Hardest | 18 | 5 | 264 |
+| 6 | Reverse (mirrored) | 9 | 1 | 168 |
+| 7 | Crossfire II (mirrored) | 12 | 3 | 182 |
+| 8 | Slalom (mirrored) | 12 | 5 | 224 |
+| 9 | Ring of Fire (mirrored) | 15 | 6 | 238 |
+| 10 | Gauntlet (mirrored) | 24 | 7 | 308 |
+| 11 | Crossfire III | 15 | 4 | 218 |
+| 12 | Pillar Hell | 15 | 5 | 256 |
+| 13 | Orbit II | 18 | 7 | 272 |
+| 14 | Onslaught | 27 | 8 | 352 |
+| 15 | Bullet Hell (mirrored) | 15 | 3 | 227 |
+| 16 | Crossfire IV (mirrored) | 18 | 5 | 246 |
+| 17 | Pillar Storm (mirrored) | 18 | 7 | 302 |
+| 18 | Final Orbit (mirrored) | 21 | 8 | 306 |
+| 19 | Impossible (mirrored) | 30 | 9 | 400 |
+| 20 | The End | 33 | 10 | 400 |
 
-The door **latches open** once triggered (except room 5, where it closes on the timer). The win condition in every room: **all players inside the green goal zone** while the door is open. After each room the team auto-advances to the next one; after room 5 everyone returns to the lobby.
+## Rules
+
+- **Enemies** patrol back and forth along waypoint paths (some loop around a circuit). Touching one costs you a respawn at your spawn point and +1 to the team death counter.
+- **Spawn protection:** 2 s at room start and 1.5 s after each respawn, so you can't be spawn-camped.
+- **Coins** must ALL be collected before the goal counts — split up and grab them while dodging.
+- **Win a room:** every player standing inside the green goal zone at the same time (with all coins collected). Rooms auto-advance; after room 20 you return to the lobby.
 
 ## Project structure
 
@@ -48,79 +68,81 @@ project.godot              Config, autoloads (InputSetup, NetworkManager, TouchI
 scenes/
   main.tscn                Root: swaps between lobby and game screens (rebuilds game per room)
   lobby.tscn               Lobby UI (host/join/start/leave, player list)
-  game.tscn                Game world containers (Walls, Plates, Levers, Blocks, Players)
+  game.tscn                Game world containers (Walls, Enemies, Coins, Players)
   player.tscn              CharacterBody2D player (top-down, circle collider)
-  block.tscn               AnimatableBody2D pushable crate
-  plate.tscn               Pressure/color/sequence plate visual
-  lever.tscn               Lever visual
-  door.tscn                StaticBody2D puzzle door
+  enemy.tscn               Patrolling enemy visual (red circle)
+  coin.tscn                Collectible coin visual (gold, pulsing)
 scripts/
   input_setup.gd           Registers keyboard input actions in code
   network_manager.gd       Autoload: ENet host/join, player registry, room progression, lobby RPCs
-  touch_input.gd           Autoload: shared touch state (joystick vector, interact queue)
-  touch_controls.gd        On-screen joystick + USE button (auto-visible on touch devices)
-  main.gd                  Screen switching on network signals
+  touch_input.gd           Autoload: shared touch state (joystick vector)
+  touch_controls.gd        On-screen joystick (auto-visible on touch devices)
+  main.gd                  Screen switching on network signals (with retire grace period)
   lobby.gd                 Lobby UI logic
-  game.gd                  Level building, player spawning, all five mechanics,
-                           server-authoritative puzzle logic, and gameplay RPCs
-  player.gd                Local movement (keyboard + touch), position sync, push/lever requests
-  pushable_block.gd        Crate visual/group
-  pressure_plate.gd        Plate visual (color tint, sequence pips, dimmed state)
-  lever.gd                 Lever visual (active pulse)
-  puzzle_door.gd           Door open/closed visual + collider toggle
-  level_data.gd            ASCII room definitions (edit rooms here!)
+  game.gd                  Level building, enemy patrol math, server-authoritative
+                           deaths/coins/win logic, and all gameplay RPCs
+  player.gd                Local movement (keyboard + touch), position sync, death flash
+  enemy.gd                 Enemy visual
+  coin.gd                  Coin visual + collect animation
+  level_data.gd            ASCII room definitions + enemy patrol data (edit levels here!)
 tests/
-  network_test.gd/.tscn    Headless two-process integration test (plays through all 5 rooms)
+  network_test.gd/.tscn    Headless two-process integration test (plays through all 20 rooms)
 ```
 
 ## Networking model
 
 - **Star topology over ENet** (UDP, port `7000`, max 4 peers). Clients only talk to the host; the host relays.
-- **Host is authoritative** for everything gameplay-related: player registry, crate pushes, lever pulls, plate/sequence/door state, room progression, win condition.
-- **Movement is client-authoritative**: each player moves their own character locally and sends its position to the host 20×/sec (unreliable). The host rebroadcasts to the other clients, which interpolate remote players smoothly. The host broadcasts its own position the same way.
-- **Reliable RPCs** for events: join/leave, game start, room changes, crate moves, lever pulls, puzzle state, snapshots.
-- **Late joiners** are supported: the host sends them the player list + current room, and they request a full puzzle-state snapshot on load.
-- Push/lever requests carry the sender's player id and the host verifies it matches the actual sender (spoofing protection); host-originated actions call the same methods locally.
+- **Host is authoritative** for enemies, deaths, coins, and the win condition.
+- **Enemies** are computed on the host from deterministic patrol math (ping-pong or loop along waypoints) and broadcast at **20 Hz** (unreliable); clients interpolate smoothly.
+- **Movement is client-authoritative**: each player moves locally and sends positions to the host 20×/sec; the host rebroadcasts to the other clients, which interpolate. Deaths are judged on the host using the latest synced positions.
+- **Deaths:** the host detects enemy contact, tells the victim to respawn (targeted reliable RPC), and broadcasts the death for the counter + red flash effect.
+- **Late joiners** get the player list + current room, then request a state snapshot (coins, deaths, solved).
 
 ### RPC reference
 
 | Node | RPC | Direction | Purpose |
 |---|---|---|---|
-| NetworkManager | `register_player` | client → host | Join the session with a name |
-| NetworkManager | `receive_players` | host → clients | Full player list update |
-| NetworkManager | `start_game_all` | host → all | Start the run at room 0 (also targeted at late joiners, with current room) |
-| NetworkManager | `room_changed_all` | host → all | Advance to the next room (game screen rebuilds) |
-| NetworkManager | `return_to_lobby_all` | host → all | End the run |
-| Game | `relay_position` | client → host | Position update (unreliable, 20 Hz) |
-| Game | `apply_position` | host → clients | Position broadcast (unreliable) |
-| Game | `request_push` | client → host | Ask to push a crate one tile |
-| Game | `block_move` | host → clients | Crate move started (clients tween locally) |
-| Game | `request_lever` | client → host | Ask to pull a lever |
-| Game | `sync_puzzle` | host → clients | Plates/levers/door/timer/win state |
+| NetworkManager | `register_player` / `receive_players` | client ↔ host | Join session, player list updates |
+| NetworkManager | `start_game_all` / `room_changed_all` / `return_to_lobby_all` | host → all | Run flow and room progression |
+| Game | `relay_position` / `apply_position` | client → host → clients | Position sync (unreliable, 20 Hz) |
+| Game | `sync_enemies` | host → clients | Enemy positions (unreliable, 20 Hz) |
+| Game | `respawn_me` | host → victim | Respawn at spawn point |
+| Game | `player_died` | host → all | Death event + counter + flash |
+| Game | `sync_coins` | host → clients | Coin collected states |
+| Game | `sync_solved` | host → clients | Room completed |
 | Game | `spawn_player` / `despawn_player` | host → clients | Mid-game join/leave |
-| Game | `request_snapshot` / `sync_snapshot` | client ↔ host | Full state for late joiners |
+| Game | `request_snapshot` / `sync_snapshot` | client ↔ host | State for late joiners |
 
 ## Edit or add rooms
 
-Rooms are ASCII maps in `scripts/level_data.gd` (`ROOMS`). Each room is a dictionary: `name`, `mechanic` (`plates`, `levers`, `color`, `sequence`, `timed`), and `grid`. Each character is one 64×64 tile:
+Rooms live in `scripts/level_data.gd` (`ROOMS`). Each room has a `name`, a `grid` (ASCII), and an `enemies` array.
+
+ASCII legend (each character = one 64×64 tile):
 
 | Char | Meaning |
 |---|---|
 | `#` | Wall |
 | `.` | Floor |
-| `P` | Player spawn point (up to 4; reused cyclically) |
-| `1`–`4` | Pressure plate (rooms 1) or sequence plate (room 4, order = digit) |
-| `r` `b` `g` `y` | Color plate for player color 0/1/2/3 (room 3) |
-| `B` | Pushable crate |
-| `L` | Lever (rooms 2 and 5) |
-| `D` | Puzzle door (solid while closed) |
-| `G` | Goal zone (all players must stand here) |
+| `P` | Player spawn point (up to 4 used; reused cyclically) |
+| `C` | Coin |
+| `G` | Goal zone |
 
-Add a new entry to `ROOMS` and it automatically joins the rotation. Keep every row the same length, enclose the map in walls, and number sequence plates `1..N` contiguously.
+Enemy definition format:
+
+```gdscript
+{"path": [[5, 5], [15, 5]], "speed": 100.0, "phase": 150.0, "loop": false}
+```
+
+- `path`: waypoint list in **tile coordinates**; the enemy ping-pongs along the polyline.
+- `speed`: pixels per second.
+- `phase`: starting offset along the path in pixels (desyncs identical patrols).
+- `loop`: if `true`, the path closes back to the first waypoint and repeats (orbits) instead of ping-ponging.
+
+Keep every row the same length, enclose the map in walls, and keep enemy paths out of walls and away from spawn points. Add a room to `ROOMS` and it joins the rotation automatically.
 
 ## Tests
 
-A headless integration test runs a real host and client over loopback UDP and **plays through all five rooms**, verifying: registration, game start, player spawning, position sync both directions, host and client crate pushes, plate/door logic, lever timing + expiry, color plates, sequence order + wrong-step reset, timed door open/close/reopen, room progression through all 5 rooms, return to lobby, disconnect handling — plus **simulated touchscreen input** (joystick drag moves the player, USE button pulls a lever).
+A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, goal-requires-coins, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
 
 ```bash
 # Terminal 1 (host)
@@ -134,9 +156,9 @@ Each process prints `TEST PASS` / `TEST FAIL` lines and exits non-zero on failur
 
 ## Next steps (ideas)
 
-- More rooms and mechanics: keys and locks, carryable objects, hazards, moving platforms.
-- Sprite art, sound effects, and animations (current visuals are code-drawn placeholders).
+- More levels: moving walls, chasing enemies, teleporters, narrow mazes.
+- Sprite art, sound effects, particles (current visuals are code-drawn).
 - Gamepad support (input actions are registered in `input_setup.gd`).
-- Internet play via WebRTC or a relay/dedicated server instead of LAN ENet.
-- Client-side prediction and server reconciliation for movement.
-- Add a `.gitignore` containing `.godot/` (Godot's generated cache folder) before committing locally.
+- Internet play via WebRTC or a relay instead of LAN ENet.
+- Per-player lives / score attack mode with a timer.
+- Add a `.gitignore` containing `.godot/` (Godot's generated cache) before committing locally.
