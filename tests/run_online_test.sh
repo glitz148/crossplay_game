@@ -14,15 +14,19 @@ cleanup() {
       kill "$pid" 2>/dev/null || true
     fi
   done
-  rm -rf "$LOG_DIR"
+  if [ "${KEEP_LOGS:-0}" = "1" ]; then
+    echo "LOG_DIR=$LOG_DIR"
+  else
+    rm -rf "$LOG_DIR"
+  fi
 }
 trap cleanup EXIT
 
 cd "$ROOT" || exit 1
-timeout 120 "$GODOT" --headless --path . res://relay/relay_server.tscn -- --bind=127.0.0.1 > "$LOG_DIR/relay.log" 2>&1 &
+timeout 420 "$GODOT" --headless --path . res://relay/relay_server.tscn -- --bind=127.0.0.1 > "$LOG_DIR/relay.log" 2>&1 &
 relay_pid=$!
 sleep 1
-timeout 120 "$GODOT" --headless --path . res://tests/online_test.tscn -- --role=host --players=4 > "$LOG_DIR/host.log" 2>&1 &
+timeout 420 "$GODOT" --headless --path . res://tests/online_test.tscn -- --role=host --players=4 > "$LOG_DIR/host.log" 2>&1 &
 host_pid=$!
 
 code=""
@@ -40,11 +44,7 @@ if [ -z "$code" ]; then
 fi
 
 for i in 1 2 3; do
-  extra=""
-  if [ "$i" -eq 1 ]; then
-    extra="--actor"
-  fi
-  timeout 120 "$GODOT" --headless --path . res://tests/online_test.tscn -- --role=client --code="$code" --players=4 $extra > "$LOG_DIR/client$i.log" 2>&1 &
+  timeout 420 "$GODOT" --headless --path . res://tests/online_test.tscn -- --role=client --code="$code" --players=4 --client-index="$i" > "$LOG_DIR/client$i.log" 2>&1 &
   client_pids="$client_pids $!"
 done
 

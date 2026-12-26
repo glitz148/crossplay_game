@@ -1,11 +1,19 @@
 extends Node
 
+const LevelDataScript := preload("res://scripts/level_data.gd")
+const TILE := 64
+const DIRECTIONS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+const MOVE_ACTIONS := ["move_left", "move_right", "move_up", "move_down"]
+
 var role := ""
 var room_code := ""
-var expected_players := 2
-var actor := false
+var expected_players := 4
+var client_index := 0
 var failures := 0
 var main_node = null
+var commands: Array[Dictionary] = []
+var events: Array[Dictionary] = []
+var client_peers: Array[int] = []
 
 
 func _ready() -> void:
@@ -16,27 +24,32 @@ func _ready() -> void:
 			room_code = arg.trim_prefix("--code=")
 		elif arg.begins_with("--players="):
 			expected_players = arg.trim_prefix("--players=").to_int()
-		elif arg == "--actor":
-			actor = true
+		elif arg.begins_with("--client-index="):
+			client_index = arg.trim_prefix("--client-index=").to_int()
 	NetworkManager.room_code_ready.connect(_on_room_code_ready)
 	main_node = preload("res://scenes/main.tscn").instantiate()
 	add_child(main_node)
-	print("ONLINE TEST START role=", role)
+	print("ONLINE TEST START role=", role, " client=", client_index)
 	if role == "host":
 		await _run_host()
 	elif role == "client":
 		await _run_client()
 	else:
 		_check(false, "unknown role")
-	print("ONLINE TEST DONE role=", role, " failures=", failures)
+	print("ONLINE TEST DONE role=", role, " client=", client_index, " failures=", failures)
 	get_tree().quit(1 if failures > 0 else 0)
+
+
+func _process(_delta: float) -> void:
+	if NetworkManager.host_peer_id > 0 and get_multiplayer_authority() != NetworkManager.host_peer_id:
+		set_multiplayer_authority(NetworkManager.host_peer_id)
 
 
 func _on_room_code_ready(code: String) -> void:
 	print("ROOM_CODE=", code)
 
 
-func _check(condition: bool, label: String) -> void:
+func _check(condition: bool, label: String) -> bool:
 	if condition:
 		print("TEST PASS: ", label)
 	else:
@@ -44,6 +57,7 @@ func _check(condition: bool, label: String) -> void:
 		print("TEST FAIL: ", label)
 		if not NetworkManager.last_error.is_empty():
 			print("NETWORK ERROR: ", NetworkManager.last_error)
+	return condition
 
 
 func _poll(predicate: Callable, timeout: float) -> bool:
@@ -61,28 +75,255 @@ func _wait_room(old_game, expected_index: int) -> bool:
 	return await _poll(func() -> bool: return NetworkManager.current_room == expected_index and main_node.game != null and main_node.game.get_instance_id() != old_id, 10.0)
 
 
-func _movement_ack_pos() -> Vector2:
-	return Vector2(96, 96)
+func _command(action: String, data: Dictionary = {}) -> void:
+	NetworkManager.broadcast_rpc(self, "team_command", [action, data])
 
 
-func _relay_objectives_done(game) -> bool:
-	if not game._objectives_complete():
-		return false
+func _send_event(action: String, room: int, ok: bool) -> void:
+	rpc_id(NetworkManager.host_peer_id, "team_event", action, {"room": room, "ok": ok})
+
+
+func _wait_events(action: String, room: int, timeout: float) -> bool:
+	var found: Dictionary = {}
+	var waited := 0.0
+	while waited < timeout:
+		for i in range(events.size() - 1, -1, -1):
+			var event: Dictionary = events[i]
+			var peer := int(event["peer"])
+			if event["action"] == action and int(event["room"]) == room and client_peers.has(peer) and not found.has(peer):
+				found[peer] = event
+				events.remove_at(i)
+		if found.size() == client_peers.size():
+			for peer in client_peers:
+				if not bool(found[peer].get("ok", true)):
+					return false
+			return true
+		await get_tree().create_timer(0.05).timeout
+		waited += 0.05
+	return false
+
+
+@rpc("authority", "call_remote", "reliable")
+func team_command(action: String, data: Dictionary) -> void:
+	commands.append({"action": action, "data": data})
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func team_event(action: String, data: Dictionary) -> void:
+	if not NetworkManager.is_host:
+		return
+	var event := data.duplicate()
+	event["action"] = action
+	event["peer"] = multiplayer.get_remote_sender_id()
+	events.append(event)
+
+
+func _expected_cells(room: int, cell: String) -> int:
+	var count := 0
+	for row in LevelDataScript.ROOMS[room]["grid"]:
+		count += row.count(cell)
+	return count
+
+
+func _first_room_with(cell: String) -> int:
+	for i in range(LevelDataScript.ROOMS.size()):
+		if _expected_cells(i, cell) > 0:
+			return i
+	return -1
+
+
+func _gates_open(game) -> bool:
 	for open in game.gate_open_states:
 		if not open:
 			return false
 	return true
 
 
-func _activate_relay_switches(game) -> bool:
-	game.local_player.position = game.player_spawn.get(game.local_player.peer_id, Vector2(128, 128))
-	await get_tree().create_timer(0.2).timeout
-	for i in range(game.switch_positions.size()):
-		game.local_player.position = game.switch_positions[i]
-		var activated: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.switch_states[i], 4.0)
-		if not activated:
+func _gates_closed(game) -> bool:
+	for open in game.gate_open_states:
+		if open:
 			return false
-	return _relay_objectives_done(game)
+	return true
+
+
+func _objectives_done(game) -> bool:
+	return game._objectives_complete() and _gates_open(game)
+
+
+func _no_coins_collected(game) -> bool:
+	for state in game.coin_collected:
+		if state:
+			return false
+	return true
+
+
+func _safe_pos(game) -> Vector2:
+	return game.player_spawn.get(game.local_player.peer_id, Vector2(96, 96))
+
+
+func _position_cell(pos: Vector2) -> Vector2i:
+	return Vector2i(floori(pos.x / TILE), floori(pos.y / TILE))
+
+
+func _tile_center(cell: Vector2i) -> Vector2:
+	return Vector2(cell) * TILE + Vector2(TILE, TILE) * 0.5
+
+
+func _goal_cell(game) -> Vector2i:
+	for y in range(game.grid.size()):
+		for x in range(game.grid[y].length()):
+			if game.grid[y][x] == "G":
+				return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+
+func _goal_pos(game) -> Vector2:
+	return _tile_center(_goal_cell(game))
+
+
+func _walkable(game, cell: Vector2i) -> bool:
+	if cell.x < 0 or cell.y < 0 or cell.y >= game.grid.size() or cell.x >= game.grid[cell.y].length():
+		return false
+	var value: String = game.grid[cell.y][cell.x]
+	return value != "#" and value != "D" and value != "E" and value != "L"
+
+
+func _find_path(game, start_pos: Vector2, target: Vector2i) -> Array:
+	var start := _position_cell(start_pos)
+	if not _walkable(game, start) or not _walkable(game, target):
+		return []
+	var queue: Array[Vector2i] = [start]
+	var came_from: Dictionary = {start: start}
+	var found := false
+	while not queue.is_empty():
+		var current: Vector2i = queue.pop_front()
+		if current == target:
+			found = true
+			break
+		for direction in DIRECTIONS:
+			var next: Vector2i = current + direction
+			if came_from.has(next) or not _walkable(game, next):
+				continue
+			came_from[next] = current
+			queue.append(next)
+	if not found:
+		return []
+	var path: Array = []
+	var cursor := target
+	while cursor != start:
+		path.push_front(_tile_center(cursor))
+		cursor = came_from[cursor]
+	path.push_front(_tile_center(start))
+	return path
+
+
+func _release_movement() -> void:
+	for action in MOVE_ACTIONS:
+		Input.action_release(action)
+
+
+func _walk_path(game, path: Array) -> bool:
+	if path.size() < 2 or game.local_player == null:
+		return false
+	for i in range(1, path.size()):
+		var target: Vector2 = path[i]
+		var waited := 0.0
+		while waited < 4.0:
+			if not is_instance_valid(game) or game.local_player == null:
+				_release_movement()
+				return false
+			var offset: Vector2 = target - game.local_player.position
+			if offset.length() <= 10.0:
+				break
+			_release_movement()
+			if absf(offset.x) > absf(offset.y):
+				Input.action_press("move_right" if offset.x > 0.0 else "move_left")
+			else:
+				Input.action_press("move_down" if offset.y > 0.0 else "move_up")
+			await get_tree().physics_frame
+			waited += get_physics_process_delta_time()
+		_release_movement()
+		if waited >= 4.0 or game.local_player.position.distance_to(target) > 14.0:
+			return false
+	_release_movement()
+	return true
+
+
+func _validate_room(game, room: int) -> bool:
+	var ok := _check(game.players_node.get_child_count() == expected_players, "room %d has four players" % (room + 1))
+	if game.local_player == null:
+		return _check(false, "room %d has a local player" % (room + 1)) and ok
+	ok = _check(game.enemies.size() == LevelDataScript.ROOMS[room]["enemies"].size(), "room %d enemy count" % (room + 1)) and ok
+	ok = _check(game.coins.size() == _expected_cells(room, "C"), "room %d coin count" % (room + 1)) and ok
+	ok = _check(game.features_node.boost_pads.size() == LevelDataScript.ROOMS[room].get("boosts", []).size(), "room %d boost count" % (room + 1)) and ok
+	ok = _check(game.features_node.portal_pairs.size() == LevelDataScript.ROOMS[room].get("portals", []).size(), "room %d portal count" % (room + 1)) and ok
+	ok = _check(game.lava_positions.size() == _expected_cells(room, "L"), "room %d lava count" % (room + 1)) and ok
+	ok = _check(game.switch_positions.size() == _expected_cells(room, "S"), "room %d switch count" % (room + 1)) and ok
+	ok = _check(game.button_positions.size() == _expected_cells(room, "B"), "room %d button count" % (room + 1)) and ok
+	ok = _check(game.gate_bodies.size() == _expected_cells(room, "D") + _expected_cells(room, "E"), "room %d gate count" % (room + 1)) and ok
+	ok = _check(game.walls_node.get_child_count() == _expected_cells(room, "#") + _expected_cells(room, "D") + _expected_cells(room, "E"), "room %d wall collision count" % (room + 1)) and ok
+	if LevelDataScript.ROOMS[room]["mechanic"] == "maze":
+		var goal := _goal_cell(game)
+		for spawn in game.player_spawn.values():
+			ok = _check(not _find_path(game, spawn, goal).is_empty(), "room %d maze spawn reaches goal" % (room + 1)) and ok
+		for coin in game.coin_positions:
+			ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(coin)).is_empty(), "room %d maze coin is reachable" % (room + 1)) and ok
+	return ok
+
+
+func _prepare_host_room(game) -> void:
+	game.evaluation_timer = -1000.0
+	game.win_timer = -1.0
+	for peer_id in game.player_spawn:
+		game.invuln_until[peer_id] = game.enemy_time + 60.0
+		game.portal_cooldown_until[peer_id] = game.enemy_time + 60.0
+
+
+func _remote_players_at_spawns(game) -> bool:
+	for peer_id in client_peers:
+		var player = game.players_node.get_node_or_null("Player_%d" % peer_id)
+		if not is_instance_valid(player):
+			return false
+		var spawn: Vector2 = game.player_spawn.get(peer_id, Vector2(96, 96))
+		if player.remote_target.distance_to(spawn) > 35.0:
+			return false
+	return true
+
+
+func _remote_player_at_spawn(game, peer_id: int) -> bool:
+	var player = game.players_node.get_node_or_null("Player_%d" % peer_id)
+	if not is_instance_valid(player):
+		return false
+	var spawn: Vector2 = game.player_spawn.get(peer_id, Vector2(96, 96))
+	return player.remote_target.distance_to(spawn) <= 35.0
+
+
+func _remote_players_at_goal(game) -> bool:
+	var goal := _goal_pos(game)
+	for peer_id in client_peers:
+		var player = game.players_node.get_node_or_null("Player_%d" % peer_id)
+		if not is_instance_valid(player) or player.remote_target.distance_to(goal) > 40.0:
+			return false
+	return true
+
+
+func _remote_players_moved(game, starts: Dictionary) -> bool:
+	for peer_id in client_peers:
+		var player = game.players_node.get_node_or_null("Player_%d" % peer_id)
+		if not is_instance_valid(player):
+			return false
+		var start: Vector2 = starts[peer_id]
+		if player.remote_target.distance_to(start) <= 30.0:
+			return false
+	return true
+
+
+func _peer_for_client(index: int) -> int:
+	var expected_name := "RelayClient%d" % index
+	for peer_id in NetworkManager.players:
+		if NetworkManager.players[peer_id]["name"] == expected_name:
+			return int(peer_id)
+	return -1
 
 
 func _run_host() -> void:
@@ -90,91 +331,365 @@ func _run_host() -> void:
 	var ready: bool = await _poll(func() -> bool: return NetworkManager.session_active, 10.0)
 	_check(ready, "relay host session becomes ready")
 	_check(NetworkManager.room_code.length() == 6, "host receives a 6-character room code")
-	_check(NetworkManager.host_peer_id == multiplayer.get_unique_id(), "relay host keeps its assigned peer authority")
+	if not ready:
+		return
 	var registered: bool = await _poll(func() -> bool: return NetworkManager.players.size() == expected_players, 15.0)
-	_check(registered, "host registers room-code clients")
+	_check(registered, "host registers all four players")
 	if not registered:
 		return
+	client_peers.clear()
+	for peer_id in NetworkManager.players:
+		if int(peer_id) != NetworkManager.host_peer_id:
+			client_peers.append(int(peer_id))
+	_check(client_peers.size() == 3, "host tracks three remote teammates")
+	_check(NetworkManager.host_peer_id == multiplayer.get_unique_id(), "relay host keeps dynamic peer authority")
 	NetworkManager.start_game()
 	var game_ready: bool = await _poll(func() -> bool: return main_node.game != null, 10.0)
-	_check(game_ready, "room-code client receives game start")
+	_check(game_ready, "host enters the full-team game")
 	if not game_ready:
 		return
 	var game = main_node.game
 	_check(game.get_multiplayer_authority() == NetworkManager.host_peer_id, "game uses dynamic relay host authority")
-	var remote = null
-	for player in game.players_node.get_children():
-		if player.peer_id != multiplayer.get_unique_id():
-			remote = player
+	_check(game.players_node.get_child_count() == 4, "game spawns the full team")
+	var room_count := LevelDataScript.ROOMS.size()
+	var last_room := 0
+	var session_ok := true
+	for room in range(room_count):
+		last_room = room
+		if room > 0:
+			var old_game = game
+			game.win_timer = 0.5
+			var advanced: bool = await _wait_room(old_game, room)
+			if not _check(advanced, "host advances the full team to room %d" % (room + 1)):
+				session_ok = false
+				break
+			game = main_node.game
+		_prepare_host_room(game)
+		var valid := _validate_room(game, room)
+		_command("inspect", {"room": room})
+		var clients_ready := await _wait_events("room_ready", room, 15.0)
+		if not _check(valid and clients_ready, "all four peers validate room %d" % (room + 1)):
+			session_ok = false
 			break
-	_check(remote != null, "host finds relay client player")
-	if remote == null:
-		return
-	var start_pos: Vector2 = remote.remote_target
-	var moved: bool = await _poll(func() -> bool: return is_instance_valid(remote) and remote.remote_target.distance_to(start_pos) > 40.0, 10.0)
-	_check(moved, "relay forwards client movement to host")
-	var movement_ack := _movement_ack_pos()
-	var all_acknowledged: bool = await _poll(func() -> bool:
-		for player in game.players_node.get_children():
-			if player.peer_id != multiplayer.get_unique_id() and player.remote_target.distance_to(movement_ack) > 30.0:
-				return false
-		return true, 10.0)
-	_check(all_acknowledged, "all relay clients acknowledge movement")
-	if not all_acknowledged:
-		return
-	for target_room in range(1, 4):
-		var old_game = game
-		game.win_timer = 0.5
-		var advanced: bool = await _wait_room(old_game, target_room)
-		_check(advanced, "relay advances to room %d" % (target_room + 1))
-		if not advanced:
-			return
-		game = main_node.game
-		for peer_id in game.player_spawn:
-			game.invuln_until[peer_id] = game.enemy_time + 60.0
-	_check(game.switch_positions.size() == 2, "relay switch room has two team switches")
-	var switches_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _relay_objectives_done(game), 20.0)
-	_check(switches_done, "relay host registers remote switch activation and opens gates")
+		var mechanic: String = LevelDataScript.ROOMS[room]["mechanic"]
+		var action_ok := false
+		if room == 0:
+			action_ok = await _host_move(game, room)
+		elif mechanic == "maze":
+			action_ok = await _host_maze(game, room)
+		elif mechanic == "switches":
+			action_ok = await _host_switches(game, room)
+		elif mechanic == "buttons":
+			action_ok = await _host_buttons(game, room)
+		elif mechanic == "lava" and room == _first_room_with("L"):
+			action_ok = await _host_lava(game, room)
+		else:
+			action_ok = await _host_ack(game, room)
+		if not action_ok:
+			session_ok = false
+			break
 	NetworkManager.return_to_lobby()
 	var lobby: bool = await _poll(func() -> bool: return main_node.game == null and not NetworkManager.game_in_progress, 10.0)
-	_check(lobby, "relay broadcasts return to lobby")
+	_check(lobby, "host returns the full team to the lobby")
+	_command("finish", {"room": last_room})
+	var clients_lobby := await _wait_events("lobby_ready", last_room, 15.0)
+	_check(clients_lobby, "all clients acknowledge the final lobby")
 	var left: bool = await _poll(func() -> bool: return NetworkManager.players.size() == 1, 10.0)
-	_check(left, "host sees room-code client disconnect")
+	_check(left, "host sees all three teammates disconnect")
 	NetworkManager.leave_game()
+	await get_tree().create_timer(1.2).timeout
+	_check(session_ok, "full-team session completes all 20 rooms")
+
+
+func _host_move(game, room: int) -> bool:
+	var starts: Dictionary = {}
+	for peer_id in client_peers:
+		var player = game.players_node.get_node_or_null("Player_%d" % peer_id)
+		starts[peer_id] = player.remote_target
+	_command("move", {"room": room})
+	var events_ok := await _wait_events("move_done", room, 10.0)
+	var moved: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_players_moved(game, starts), 5.0)
+	var ok := _check(events_ok and moved, "relay forwards movement from all three clients")
+	var ack_ok := await _host_ack(game, room)
+	return ok and ack_ok
+
+
+func _host_ack(game, room: int) -> bool:
+	game.local_player.position = _safe_pos(game)
+	_command("ack", {"room": room})
+	var events_ok := await _wait_events("room_done", room, 10.0)
+	var synced: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_players_at_spawns(game), 5.0)
+	return _check(events_ok and synced, "all four peers synchronize in room %d" % (room + 1))
+
+
+func _host_maze(game, room: int) -> bool:
+	var path := _find_path(game, _safe_pos(game), _goal_cell(game))
+	_command("maze", {"room": room})
+	var walked := await _walk_path(game, path)
+	var events_ok := await _wait_events("maze_done", room, 45.0)
+	var synced: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_players_at_goal(game), 5.0)
+	return _check(walked and events_ok and synced, "all four players physically navigate room %d maze" % (room + 1))
+
+
+func _host_switches(game, room: int) -> bool:
+	var assignments: Dictionary = {}
+	for i in range(mini(2, client_peers.size())):
+		assignments[client_peers[i]] = i
+	game.local_player.position = _safe_pos(game)
+	_command("switches", {"room": room, "assignments": assignments})
+	var events_ok := await _wait_events("switches_done", room, 20.0)
+	var host_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 5.0)
+	return _check(events_ok and host_done, "two remote clients activate permanent switches and all four peers see gates in room %d" % (room + 1))
+
+
+func _host_lava(game, room: int) -> bool:
+	var assignments: Dictionary = {}
+	for i in range(client_peers.size()):
+		assignments[client_peers[i]] = i + 1
+	game.local_player.position = game.coin_positions[0]
+	_command("lava_prepare", {"room": room, "assignments": assignments})
+	var host_coin: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.coin_collected.size() > 0 and game.coin_collected[0], 5.0)
+	var prepared := await _wait_events("lava_prepared", room, 10.0)
+	var all_collected := host_coin
+	for i in range(mini(4, game.coin_collected.size())):
+		all_collected = all_collected and bool(game.coin_collected[i])
+	if not _check(prepared and all_collected, "all four players collect coins before the lava death in room %d" % (room + 1)):
+		return false
+	game.local_player.position = _safe_pos(game)
+	_command("lava_safe", {"room": room})
+	var safe_events := await _wait_events("lava_safe", room, 10.0)
+	var safe_synced: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_players_at_spawns(game), 5.0)
+	if not _check(safe_events and safe_synced, "teammates move clear before the lava death"):
+		return false
+	var victim := client_peers[2]
+	var baseline: int = game.deaths
+	_prepare_host_room(game)
+	game.invuln_until[victim] = 0.0
+	_command("lava_die", {"room": room, "victim": victim, "baseline": baseline})
+	var died: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	_prepare_host_room(game)
+	var reset_events := await _wait_events("lava_reset", room, 10.0)
+	var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_player_at_spawn(game, victim), 5.0)
+	var ok := _check(died and game.deaths == baseline + 1, "remote client dies once in lava and resets the team coins")
+	ok = _check(reset_events and respawned, "all four peers see the lava coin reset and victim respawn") and ok
+	return ok
+
+
+func _host_buttons(game, room: int) -> bool:
+	var actor := _peer_for_client(3)
+	game.local_player.position = _safe_pos(game)
+	_command("button_activate", {"room": room, "actor": actor})
+	var active_events := await _wait_events("button_active", room, 10.0)
+	var active: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 5.0)
+	if not _check(active_events and active, "remote button opens gates for all four peers in room %d" % (room + 1)):
+		return false
+	_command("button_leave", {"room": room, "actor": actor})
+	var leave_events := await _wait_events("button_left", room, 10.0)
+	var left: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_player_at_spawn(game, actor), 5.0)
+	if not _check(leave_events and left, "remote button player leaves before expiration"):
+		return false
+	game.button_until[0] = game.enemy_time + 0.2
+	_command("button_expire", {"room": room})
+	var expired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game._buttons_active() and _gates_closed(game), 5.0)
+	var expired_events := await _wait_events("button_expired", room, 10.0)
+	if not _check(expired and expired_events, "timed button expires and closes gates for all four peers"):
+		return false
+	_command("button_reactivate", {"room": room, "actor": actor})
+	var reactivated_events := await _wait_events("button_reactivated", room, 10.0)
+	var reactivated: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 5.0)
+	return _check(reactivated_events and reactivated, "leave and re-enter reactivates the remote button and gates for the full team")
 
 
 func _run_client() -> void:
-	_check(NetworkManager.join_online(room_code, "RelayClient"), "client starts joining with room code")
+	var player_name := "RelayClient%d" % client_index if client_index > 0 else "RelayClient"
+	_check(NetworkManager.join_online(room_code, player_name), "client starts joining with room code")
 	var connected: bool = await _poll(func() -> bool: return NetworkManager.session_active and NetworkManager.players.size() == expected_players, 15.0)
-	_check(connected, "client completes room-code registration")
+	_check(connected, "client completes four-player room-code registration")
 	_check(NetworkManager.host_peer_id > 1 and NetworkManager.host_peer_id != multiplayer.get_unique_id(), "client learns dynamic host peer ID")
 	if not connected:
 		return
 	var game_ready: bool = await _poll(func() -> bool: return main_node.game != null, 10.0)
-	_check(game_ready, "client enters game through relay")
+	_check(game_ready, "client enters the full-team game through relay")
 	if not game_ready:
 		return
+	while true:
+		while commands.is_empty():
+			await get_tree().create_timer(0.05).timeout
+		var command: Dictionary = commands.pop_front()
+		var action: String = command["action"]
+		var data: Dictionary = command["data"]
+		var room := int(data.get("room", NetworkManager.current_room))
+		match action:
+			"inspect":
+				await _client_inspect(room)
+			"move":
+				await _client_move(room)
+			"ack":
+				await _client_ack(room)
+			"maze":
+				await _client_maze(room)
+			"switches":
+				await _client_switches(room, data)
+			"lava_prepare":
+				await _client_lava_prepare(room, data)
+			"lava_safe":
+				await _client_lava_safe(room)
+			"lava_die":
+				await _client_lava_die(room, data)
+			"button_activate":
+				await _client_button_activate(room, data)
+			"button_leave":
+				await _client_button_leave(room, data)
+			"button_expire":
+				await _client_button_expire(room)
+			"button_reactivate":
+				await _client_button_reactivate(room, data)
+			"finish":
+				await _client_finish(room)
+				return
+			_:
+				_check(false, "unknown team command %s" % action)
+				return
+
+
+func _client_inspect(room: int) -> void:
+	var ready: bool = await _poll(func() -> bool: return NetworkManager.current_room == room and main_node.game != null and main_node.game.room_index == room, 10.0)
+	var ok := _check(ready, "client enters room %d" % (room + 1))
+	if ready:
+		ok = _validate_room(main_node.game, room) and ok
+	_send_event("room_ready", room, ok)
+
+
+func _client_move(room: int) -> void:
 	var game = main_node.game
-	_check(game.get_multiplayer_authority() == NetworkManager.host_peer_id, "client game trusts relay host authority")
-	var start_pos: Vector2 = game.local_player.position
+	var start: Vector2 = game.local_player.position
 	Input.action_press("move_right")
 	await get_tree().create_timer(0.8).timeout
 	Input.action_release("move_right")
-	_check(game.local_player.position.distance_to(start_pos) > 30.0, "client moves in relay game")
-	game.local_player.position = _movement_ack_pos()
-	for target_room in range(1, 4):
-		var old_game = game
-		var advanced: bool = await _wait_room(old_game, target_room)
-		_check(advanced, "client advances with relay to room %d" % (target_room + 1))
-		if not advanced:
-			return
-		game = main_node.game
-	if actor:
-		var activated: bool = await _activate_relay_switches(game)
-		_check(activated, "remote client activates team switches through relay")
+	var moved: bool = game.local_player.position.distance_to(start) > 30.0
+	_check(moved, "client moves locally in the four-player relay game")
+	_send_event("move_done", room, moved)
+
+
+func _client_ack(room: int) -> void:
+	var game = main_node.game
+	var ok := _check(game != null and game.local_player != null and game.room_index == room, "client acknowledges room %d" % (room + 1))
+	if game != null and game.local_player != null:
+		game.local_player.position = _safe_pos(game)
+	await get_tree().create_timer(0.35).timeout
+	_send_event("room_done", room, ok)
+
+
+func _client_maze(room: int) -> void:
+	var game = main_node.game
+	var path := _find_path(game, _safe_pos(game), _goal_cell(game))
+	var walked := await _walk_path(game, path)
+	await get_tree().create_timer(0.35).timeout
+	var ok := _check(walked, "client physically navigates room %d maze" % (room + 1))
+	_send_event("maze_done", room, ok)
+
+
+func _client_switches(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var my_id := multiplayer.get_unique_id()
+	var assignments: Dictionary = data["assignments"]
+	var ok := true
+	if assignments.has(my_id):
+		var switch_index := int(assignments[my_id])
+		game.local_player.position = _safe_pos(game)
+		await get_tree().create_timer(0.2).timeout
+		game.local_player.position = game.switch_positions[switch_index]
+		var activated: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.switch_states[switch_index], 5.0)
+		ok = _check(activated, "remote client activates switch %d in room %d" % [switch_index + 1, room + 1]) and ok
 	else:
-		var synced: bool = await _poll(func() -> bool: return is_instance_valid(game) and _relay_objectives_done(game), 20.0)
-		_check(synced, "client sees relay switch and gate synchronization")
+		game.local_player.position = _safe_pos(game)
+	var synced: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 10.0)
+	ok = _check(synced, "client sees team switches and open gates in room %d" % (room + 1)) and ok
+	game.local_player.position = _safe_pos(game)
+	await get_tree().create_timer(0.4).timeout
+	var permanent: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 3.0)
+	ok = _check(permanent, "client sees switches remain active after leaving in room %d" % (room + 1)) and ok
+	_send_event("switches_done", room, ok)
+
+
+func _client_lava_prepare(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var my_id := multiplayer.get_unique_id()
+	var assignments: Dictionary = data["assignments"]
+	var ok := true
+	if assignments.has(my_id):
+		var coin_index := int(assignments[my_id])
+		game.local_player.position = game.coin_positions[coin_index]
+		var collected: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.coin_collected[coin_index], 5.0)
+		ok = _check(collected, "remote client collects coin %d before lava" % (coin_index + 1)) and ok
+	else:
+		game.local_player.position = _safe_pos(game)
+	_send_event("lava_prepared", room, ok)
+
+
+func _client_lava_safe(room: int) -> void:
+	var game = main_node.game
+	game.local_player.position = _safe_pos(game)
+	await get_tree().create_timer(0.35).timeout
+	_send_event("lava_safe", room, true)
+
+
+func _client_lava_die(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var my_id := multiplayer.get_unique_id()
+	var victim := int(data["victim"])
+	var baseline := int(data["baseline"])
+	if my_id == victim:
+		game.local_player.position = game.lava_positions[0]
+	var reset: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	var ok := _check(reset, "client sees lava death reset every team coin")
+	if my_id == victim:
+		var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(_safe_pos(game)) <= 20.0, 5.0)
+		ok = _check(respawned, "lava victim respawns at its spawn point") and ok
+	_send_event("lava_reset", room, ok)
+
+
+func _client_button_activate(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	if multiplayer.get_unique_id() == int(data["actor"]):
+		game.local_player.position = _safe_pos(game)
+		await get_tree().create_timer(0.2).timeout
+		game.local_player.position = game.button_positions[0]
+	else:
+		game.local_player.position = _safe_pos(game)
+	var active: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 8.0)
+	var ok := _check(active, "client sees remote button activation and open gates in room %d" % (room + 1))
+	_send_event("button_active", room, ok)
+
+
+func _client_button_leave(room: int, _data: Dictionary) -> void:
+	var game = main_node.game
+	game.local_player.position = _safe_pos(game)
+	await get_tree().create_timer(0.4).timeout
+	_send_event("button_left", room, true)
+
+
+func _client_button_expire(room: int) -> void:
+	var game = main_node.game
+	var expired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game._buttons_active() and _gates_closed(game), 5.0)
+	var ok := _check(expired, "client sees timed button expiration and closed gates in room %d" % (room + 1))
+	_send_event("button_expired", room, ok)
+
+
+func _client_button_reactivate(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	if multiplayer.get_unique_id() == int(data["actor"]):
+		game.local_player.position = game.button_positions[0]
+	else:
+		game.local_player.position = _safe_pos(game)
+	var active: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 8.0)
+	var ok := _check(active, "client sees remote button reactivation and reopened gates in room %d" % (room + 1))
+	_send_event("button_reactivated", room, ok)
+
+
+func _client_finish(room: int) -> void:
 	var lobby: bool = await _poll(func() -> bool: return main_node.game == null and not NetworkManager.game_in_progress, 10.0)
-	_check(lobby, "client receives relay return to lobby")
+	var ok := _check(lobby, "client receives the final relay return to lobby")
+	_send_event("lobby_ready", room, ok)
 	NetworkManager.leave_game()
+	await get_tree().create_timer(1.2).timeout

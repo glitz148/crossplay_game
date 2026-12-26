@@ -138,7 +138,7 @@ relay/
   relay_server.gd/.tscn    Room-code control server and raw WebSocket game router
 tests/
   network_test.gd/.tscn    Headless two-process LAN integration test (plays through all 20 rooms)
-  online_test.gd/.tscn     Room-code registration, authority, movement, and disconnect test
+  online_test.gd/.tscn     Headless four-player room-code test through all 20 rooms
   run_online_test.sh       Loopback relay + four-player online test runner
 ```
 
@@ -231,11 +231,13 @@ godot --headless --path . res://tests/network_test.tscn -- --role=client
 
 Each process prints `TEST PASS` / `TEST FAIL` lines and exits non-zero on failure.
 
-The room-code suite starts a loopback-only relay, one host, and three clients, then verifies four-player registration, dynamic authority, game start, movement forwarding, room progression, **remote team-switch activation and gate synchronization**, lobby broadcasts, and graceful disconnects:
+The room-code suite starts a loopback-only relay, one host, and three clients, then **plays through all 20 rooms with four players**. It verifies registration, dynamic authority, movement forwarding from every client, synchronized room layouts, **physical maze navigation by the whole team**, two remote clients activating permanent switches, a remote lava death that resets coins collected by all four players, and timed-button activation, expiration, leave/re-enter reactivation, and gate synchronization on every peer. Lobby broadcasts and graceful disconnects are checked at the end.
 
 ```bash
 GODOT=/path/to/godot tests/run_online_test.sh
 ```
+
+Set `KEEP_LOGS=1` to preserve the relay, host, and client logs and print their directory.
 
 ## Next steps (ideas)
 
