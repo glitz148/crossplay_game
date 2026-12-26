@@ -2,7 +2,6 @@ extends CharacterBody2D
 
 const SPEED := 260.0
 const SYNC_INTERVAL := 0.05
-const PUSH_COOLDOWN_LOCAL := 0.35
 
 var peer_id := 0
 var player_name := ""
@@ -13,7 +12,6 @@ var input_enabled := false
 var remote_target := Vector2.ZERO
 var has_remote_target := false
 var sync_timer := 0.0
-var push_timer := 0.0
 
 
 func setup(p_peer_id: int, p_name: String, p_color_index: int, p_game) -> void:
@@ -44,7 +42,6 @@ func _draw() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	push_timer = maxf(0.0, push_timer - delta)
 	if is_multiplayer_authority():
 		if input_enabled:
 			var dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
@@ -52,8 +49,6 @@ func _physics_process(delta: float) -> void:
 				dir = (dir + TouchInput.move_vector).limit_length(1.0)
 			velocity = dir * SPEED
 			move_and_slide()
-			_try_push(dir)
-			_try_interact()
 			sync_timer += delta
 			if sync_timer >= SYNC_INTERVAL and game != null and NetworkManager.is_online():
 				sync_timer = 0.0
@@ -65,36 +60,7 @@ func _physics_process(delta: float) -> void:
 		position = position.lerp(remote_target, clampf(delta * 10.0, 0.0, 1.0))
 
 
-func _try_push(dir: Vector2) -> void:
-	if dir == Vector2.ZERO or game == null or push_timer > 0.0:
-		return
-	for i in range(get_slide_collision_count()):
-		var collision := get_slide_collision(i)
-		var collider = collision.get_collider()
-		if collider != null and collider.is_in_group("pushable_blocks"):
-			var normal := collision.get_normal()
-			var push_dir := Vector2i(-roundi(normal.x), -roundi(normal.y))
-			if absi(push_dir.x) + absi(push_dir.y) == 1:
-				push_timer = PUSH_COOLDOWN_LOCAL
-				if NetworkManager.is_host:
-					game.request_push(peer_id, collider.block_id, push_dir)
-				else:
-					game.rpc_id(1, "request_push", peer_id, collider.block_id, push_dir)
-				return
-
-
-func _try_interact() -> void:
-	if game == null:
-		return
-	var pressed := Input.is_action_just_pressed("interact")
-	if TouchInput.enabled:
-		pressed = TouchInput.consume_interact() or pressed
-	if not pressed:
-		return
-	var lever_id: int = game.find_lever_near(position)
-	if lever_id < 0:
-		return
-	if NetworkManager.is_host:
-		game.request_lever(peer_id, lever_id)
-	else:
-		game.rpc_id(1, "request_lever", peer_id, lever_id)
+func flash_death() -> void:
+	modulate = Color(1.0, 0.3, 0.3)
+	var tween := create_tween()
+	tween.tween_property(self, "modulate", Color.WHITE, 0.4)
