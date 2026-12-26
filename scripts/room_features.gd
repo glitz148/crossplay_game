@@ -5,6 +5,9 @@ const BOOST_RADIUS := 28.0
 const BOOST_MULTIPLIER := 1.5
 const PORTAL_RADIUS := 26.0
 const CONVEYOR_RADIUS := 30.0
+const TURRET_CHARGE_TIME := 0.65
+const CRUMBLE_WARNING := 1
+const CRUMBLE_GONE := 2
 const THEMES := [
 	{
 		"name": "Harbor",
@@ -67,6 +70,11 @@ var button_gate_open := true
 var spinner_data: Array = []
 var spinner_angles: Array = []
 var chaser_positions: Array = []
+var turret_data: Array = []
+var projectile_positions: Array = []
+var crumble_data: Array = []
+var crumble_states: Array = []
+var crumble_timers: Array = []
 
 
 func setup(room: Dictionary, index: int, p_goal_rect: Rect2) -> void:
@@ -170,6 +178,19 @@ func set_chasers(positions: Array) -> void:
 	queue_redraw()
 
 
+func set_turrets(data: Array, projectiles: Array) -> void:
+	turret_data = data
+	projectile_positions = projectiles
+	queue_redraw()
+
+
+func set_crumbles(data: Array, states: Array, timers: Array) -> void:
+	crumble_data = data
+	crumble_states = states
+	crumble_timers = timers
+	queue_redraw()
+
+
 func _tile_center(tile: Vector2i) -> Vector2:
 	return Vector2(tile) * TILE + Vector2(TILE, TILE) * 0.5
 
@@ -226,6 +247,10 @@ func _draw() -> void:
 		for x in range(row.length()):
 			if row[x] == "L":
 				_draw_lava(Rect2(x * TILE, y * TILE, TILE, TILE), x, y)
+	for i in range(crumble_data.size()):
+		var state := int(crumble_states[i]) if i < crumble_states.size() else 0
+		var timer := float(crumble_timers[i]) if i < crumble_timers.size() else 0.0
+		_draw_crumble(crumble_data[i], state, timer)
 	for y in range(grid.size()):
 		var row: String = grid[y]
 		for x in range(row.length()):
@@ -260,11 +285,57 @@ func _draw() -> void:
 			_draw_spinner(spinner_data[i], float(spinner_angles[i]))
 	for pos in chaser_positions:
 		_draw_chaser(pos)
+	for turret in turret_data:
+		_draw_turret(turret)
+	for pos in projectile_positions:
+		draw_circle(pos, 13.0, Color(1.0, 0.35, 0.1, 0.18))
+		draw_circle(pos, 7.0, Color("ff9f43"))
+		draw_circle(pos, 3.0, Color.WHITE)
 	for i in range(14):
 		var mx := fposmod(float(i * 83 + room_index * 37), world_rect.size.x)
 		var my := fposmod(float(i * 47 + room_index * 61) + sin(elapsed * 0.4 + i) * 18.0, world_rect.size.y)
 		var alpha := 0.08 + (sin(elapsed * 1.3 + i) + 1.0) * 0.025
 		draw_circle(Vector2(mx, my), 1.5, Color(1, 1, 1, alpha))
+
+
+func _draw_turret(turret: Dictionary) -> void:
+	var pos: Vector2 = turret["position"]
+	var aim: Vector2 = turret["aim"]
+	var charge := float(turret["charge"])
+	var progress := 1.0 - clampf(charge / TURRET_CHARGE_TIME, 0.0, 1.0)
+	if charge > 0.0:
+		draw_line(pos, pos + aim * 640.0, Color(1.0, 0.45, 0.12, 0.12 + progress * 0.38), 2.0 + progress * 2.0, true)
+		draw_arc(pos, 22.0 + progress * 10.0, -PI * 0.5, -PI * 0.5 + TAU * progress, 32, Color(1.0, 0.65, 0.25, 0.8), 3.0, true)
+	draw_line(pos, pos + aim * 25.0, Color("ffb35c"), 7.0, true)
+	var rect := Rect2(pos - Vector2(13, 13), Vector2(26, 26))
+	draw_rect(rect, Color("5b2d36"))
+	draw_rect(rect, Color("ff9f43"), false, 3.0)
+	draw_circle(pos, 5.0, Color("ffe0a3"))
+
+
+func _draw_crumble(data: Dictionary, state: int, timer: float) -> void:
+	var pos: Vector2 = data["position"]
+	var rect := Rect2(pos - Vector2(30, 30), Vector2(60, 60))
+	if state == CRUMBLE_GONE:
+		draw_rect(rect, Color("080b12"))
+		draw_rect(rect.grow(-5.0), Color("1b1018"))
+		draw_line(rect.position, rect.end, Color(0.8, 0.2, 0.15, 0.45), 2.0)
+		draw_line(Vector2(rect.end.x, rect.position.y), Vector2(rect.position.x, rect.end.y), Color(0.8, 0.2, 0.15, 0.45), 2.0)
+		return
+	var crack_color := Color(0.65, 0.45, 0.3, 0.5)
+	if state == CRUMBLE_WARNING:
+		var pulse := 0.5 + sin(elapsed * 18.0) * 0.5
+		draw_rect(rect, Color(1.0, 0.25, 0.1, 0.18 + pulse * 0.25))
+		crack_color = Color(1.0, 0.65, 0.25, 0.9)
+		var fraction := clampf(timer / maxf(0.01, float(data["delay"])), 0.0, 1.0)
+		draw_arc(pos, 25.0, -PI * 0.5, -PI * 0.5 + TAU * fraction, 32, Color("ffd166"), 3.0, true)
+	else:
+		draw_rect(rect, Color(0.4, 0.25, 0.2, 0.12))
+	draw_rect(rect, crack_color, false, 1.5)
+	draw_line(pos + Vector2(-22, -18), pos + Vector2(-4, -2), crack_color, 2.0)
+	draw_line(pos + Vector2(-4, -2), pos + Vector2(-12, 14), crack_color, 2.0)
+	draw_line(pos + Vector2(-4, -2), pos + Vector2(14, -16), crack_color, 2.0)
+	draw_line(pos + Vector2(-4, -2), pos + Vector2(20, 12), crack_color, 2.0)
 
 
 func _draw_conveyor(belt: Dictionary) -> void:

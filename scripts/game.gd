@@ -26,6 +26,15 @@ const CHASER_SPAWN_SAFE_RADIUS := 120.0
 const CHASER_LEASH_RADIUS := 384.0
 const CHASER_GOAL_MARGIN := 24.0
 const CHASER_REPATH_INTERVAL := 0.25
+const TURRET_CHARGE_TIME := 0.65
+const TURRET_RANGE := 640.0
+const TURRET_HIT_DISTANCE := 24.0
+const PROJECTILE_HIT_DISTANCE := 20.0
+const PROJECTILE_LIFETIME := 3.0
+const CRUMBLE_TRIGGER_DISTANCE := 30.0
+const CRUMBLE_IDLE := 0
+const CRUMBLE_WARNING := 1
+const CRUMBLE_GONE := 2
 
 @onready var features_node = $Features
 @onready var walls_node: Node2D = $Walls
@@ -55,6 +64,17 @@ var spinner_targets: Array = []
 var chaser_data: Array = []
 var chaser_positions: Array = []
 var chaser_targets: Array = []
+
+var turret_data: Array = []
+var projectile_positions: Array = []
+var projectile_targets: Array = []
+var projectile_velocities: Array = []
+var projectile_lifetimes: Array = []
+
+var crumble_data: Array = []
+var crumble_states: Array = []
+var crumble_timers: Array = []
+var crumble_occupied: Array = []
 
 var coins: Array = []
 var coin_positions: Array = []
@@ -100,6 +120,8 @@ func _ready() -> void:
 	_build_walls()
 	_build_spinners(room.get("spinners", []))
 	_build_chasers(room.get("chasers", []))
+	_build_turrets(room.get("turrets", []))
+	_build_crumbles(room.get("crumbles", []))
 	_initialize_objectives()
 	_apply_objectives()
 	_build_enemies(room.get("enemies", []))
@@ -120,6 +142,8 @@ func _physics_process(delta: float) -> void:
 		enemy_time += delta
 		_update_spinners()
 		_update_chasers(delta)
+		_update_turrets(delta)
+		_update_crumbles(delta)
 		_update_button_remaining()
 		for i in range(enemies.size()):
 			enemy_positions[i] = _enemy_pos(enemy_data[i], enemy_time)
@@ -132,6 +156,10 @@ func _physics_process(delta: float) -> void:
 				NetworkManager.broadcast_rpc(self, "sync_spinners", [PackedFloat32Array(spinner_angles)])
 			if not chaser_data.is_empty():
 				NetworkManager.broadcast_rpc(self, "sync_chasers", [PackedVector2Array(chaser_positions)])
+			if not turret_data.is_empty():
+				_sync_turret_state()
+			if not crumble_data.is_empty():
+				_sync_crumble_state()
 		if not solved:
 			_check_objectives()
 			_check_portals()
@@ -166,6 +194,15 @@ func _physics_process(delta: float) -> void:
 				if i < chaser_targets.size():
 					chaser_positions[i] = chaser_positions[i].lerp(chaser_targets[i], clampf(delta * 12.0, 0.0, 1.0))
 			features_node.set_chasers(chaser_positions)
+		if not turret_data.is_empty():
+			for i in range(projectile_positions.size()):
+				if i < projectile_targets.size():
+					projectile_positions[i] = projectile_positions[i].lerp(projectile_targets[i], clampf(delta * 16.0, 0.0, 1.0))
+			features_node.set_turrets(turret_data, projectile_positions)
+		if not crumble_data.is_empty():
+			for i in range(crumble_timers.size()):
+				crumble_timers[i] = maxf(0.0, float(crumble_timers[i]) - delta)
+			features_node.set_crumbles(crumble_data, crumble_states, crumble_timers)
 		for i in range(button_remaining.size()):
 			button_remaining[i] = maxf(0.0, float(button_remaining[i]) - delta)
 		_apply_objectives()
@@ -315,7 +352,7 @@ func _chaser_target(index: int, current: Vector2) -> Vector2:
 	var best_distance := INF
 	for player in players_node.get_children():
 		var player_pos := _server_view_position(player)
-		if _chaser_safe_zone_contains(player_pos):
+		if _hazard_safe_zone_contains(player_pos):
 			continue
 		var distance := current.distance_to(player_pos)
 		if distance < best_distance:
@@ -382,15 +419,177 @@ func _chaser_can_occupy(pos: Vector2) -> bool:
 			var closest := Vector2(clampf(pos.x, rect.position.x, rect.end.x), clampf(pos.y, rect.position.y, rect.end.y))
 			if pos.distance_squared_to(closest) < CHASER_RADIUS * CHASER_RADIUS:
 				return false
-	return not _chaser_safe_zone_contains(pos)
+	return not _hazard_safe_zone_contains(pos)
 
 
-func _chaser_safe_zone_contains(pos: Vector2) -> bool:
+func _hazard_safe_zone_contains(pos: Vector2) -> bool:
 	for spawn in player_spawn.values():
 		var spawn_pos: Vector2 = spawn
 		if pos.distance_to(spawn_pos) < CHASER_SPAWN_SAFE_RADIUS:
 			return true
 	return goal_rect.grow(CHASER_GOAL_MARGIN).has_point(pos)
+
+
+func _build_turrets(defs: Array) -> void:
+	for def in defs:
+		var cell: Array = def["cell"]
+		var tile := Vector2i(cell[0], cell[1])
+		turret_data.append({
+			"cell": tile,
+			"position": _tile_center(tile),
+			"interval": float(def.get("interval", 2.5)),
+			"speed": float(def.get("speed", 180.0)),
+			"timer": float(def.get("phase", 0.0)),
+			"charge": 0.0,
+			"aim": Vector2.RIGHT,
+		})
+	features_node.set_turrets(turret_data, projectile_positions)
+
+
+func _update_turrets(delta: float) -> void:
+	if turret_data.is_empty():
+		return
+	_update_projectiles(delta)
+	for i in range(turret_data.size()):
+		var turret: Dictionary = turret_data[i]
+		if float(turret["charge"]) > 0.0:
+			turret["charge"] = maxf(0.0, float(turret["charge"]) - delta)
+			if float(turret["charge"]) <= 0.0:
+				_fire_turret(i)
+				turret["timer"] = float(turret["interval"])
+		else:
+			turret["timer"] = float(turret["timer"]) - delta
+			if float(turret["timer"]) <= 0.0:
+				var target = _turret_target(turret["position"])
+				if target == null:
+					turret["timer"] = 0.2
+				else:
+					turret["aim"] = (target - turret["position"]).normalized()
+					turret["charge"] = TURRET_CHARGE_TIME
+	features_node.set_turrets(turret_data, projectile_positions)
+
+
+func _turret_target(pos: Vector2):
+	var target = null
+	var best_distance := TURRET_RANGE
+	for player in players_node.get_children():
+		var player_pos := _server_view_position(player)
+		if _hazard_safe_zone_contains(player_pos):
+			continue
+		var distance := pos.distance_to(player_pos)
+		if distance < best_distance:
+			best_distance = distance
+			target = player_pos
+	return target
+
+
+func _fire_turret(index: int) -> void:
+	var turret: Dictionary = turret_data[index]
+	var aim: Vector2 = turret["aim"]
+	var pos: Vector2 = turret["position"] + aim * 26.0
+	if not _projectile_can_travel(pos):
+		return
+	projectile_positions.append(pos)
+	projectile_velocities.append(aim * float(turret["speed"]))
+	projectile_lifetimes.append(PROJECTILE_LIFETIME)
+
+
+func _update_projectiles(delta: float) -> void:
+	for i in range(projectile_positions.size() - 1, -1, -1):
+		projectile_lifetimes[i] = float(projectile_lifetimes[i]) - delta
+		var next: Vector2 = projectile_positions[i] + projectile_velocities[i] * delta
+		if float(projectile_lifetimes[i]) <= 0.0 or not _projectile_can_travel(next):
+			projectile_positions.remove_at(i)
+			projectile_velocities.remove_at(i)
+			projectile_lifetimes.remove_at(i)
+		else:
+			projectile_positions[i] = next
+
+
+func _projectile_can_travel(pos: Vector2) -> bool:
+	if not world_rect.has_point(pos):
+		return false
+	var cell := _chaser_cell(pos)
+	var value: String = grid[cell.y][cell.x]
+	if value == "#" or value == "D" or value == "E":
+		return false
+	return not _hazard_safe_zone_contains(pos)
+
+
+func _turret_hit(pos: Vector2) -> bool:
+	for turret in turret_data:
+		if pos.distance_to(turret["position"]) < TURRET_HIT_DISTANCE:
+			return true
+	for projectile_pos in projectile_positions:
+		if pos.distance_to(projectile_pos) < PROJECTILE_HIT_DISTANCE:
+			return true
+	return false
+
+
+func _sync_turret_state() -> void:
+	var charges := PackedFloat32Array()
+	var aims := PackedVector2Array()
+	for turret in turret_data:
+		charges.append(float(turret["charge"]))
+		aims.append(turret["aim"])
+	NetworkManager.broadcast_rpc(self, "sync_turrets", [charges, aims, PackedVector2Array(projectile_positions)])
+
+
+func _build_crumbles(defs: Array) -> void:
+	for def in defs:
+		var cell: Array = def["cell"]
+		var tile := Vector2i(cell[0], cell[1])
+		crumble_data.append({
+			"cell": tile,
+			"position": _tile_center(tile),
+			"delay": float(def.get("delay", 1.0)),
+			"respawn": float(def.get("respawn", 4.0)),
+		})
+		crumble_states.append(CRUMBLE_IDLE)
+		crumble_timers.append(0.0)
+		crumble_occupied.append(false)
+	features_node.set_crumbles(crumble_data, crumble_states, crumble_timers)
+
+
+func _update_crumbles(delta: float) -> void:
+	if crumble_data.is_empty():
+		return
+	for i in range(crumble_data.size()):
+		var inside := false
+		var pos: Vector2 = crumble_data[i]["position"]
+		for player in players_node.get_children():
+			if _server_view_position(player).distance_to(pos) < CRUMBLE_TRIGGER_DISTANCE:
+				inside = true
+				break
+		var state := int(crumble_states[i])
+		if state == CRUMBLE_IDLE:
+			if inside and not bool(crumble_occupied[i]):
+				crumble_states[i] = CRUMBLE_WARNING
+				crumble_timers[i] = float(crumble_data[i]["delay"])
+		elif state == CRUMBLE_WARNING:
+			crumble_timers[i] = maxf(0.0, float(crumble_timers[i]) - delta)
+			if float(crumble_timers[i]) <= 0.0:
+				crumble_states[i] = CRUMBLE_GONE
+				crumble_timers[i] = float(crumble_data[i]["respawn"])
+		elif state == CRUMBLE_GONE:
+			crumble_timers[i] = maxf(0.0, float(crumble_timers[i]) - delta)
+			if float(crumble_timers[i]) <= 0.0:
+				crumble_states[i] = CRUMBLE_IDLE
+				crumble_timers[i] = 0.0
+		crumble_occupied[i] = inside
+	features_node.set_crumbles(crumble_data, crumble_states, crumble_timers)
+
+
+func _crumble_collapsed_at(pos: Vector2) -> bool:
+	var cell := _chaser_cell(pos)
+	for i in range(crumble_data.size()):
+		if crumble_data[i]["cell"] == cell and int(crumble_states[i]) == CRUMBLE_GONE:
+			return true
+	return false
+
+
+func _sync_crumble_state() -> void:
+	NetworkManager.broadcast_rpc(self, "sync_crumbles", [PackedInt32Array(crumble_states), PackedFloat32Array(crumble_timers)])
 
 
 func _build_enemies(defs: Array) -> void:
@@ -474,9 +673,9 @@ func _build_hud() -> void:
 	hud_win.visible = false
 	layer.add_child(hud_win)
 	var hint := Label.new()
-	hint.position = Vector2(16, 682)
+	hint.position = Vector2(16, 664)
 	hint.add_theme_font_size_override("font_size", 16)
-	hint.text = "WASD/joystick  Cyan boost  Green conveyor  Purple chasers  Lava/spinners kill  Switches/buttons open gates  Death resets coins"
+	hint.text = "WASD/joystick  Cyan boost  Green conveyor  Purple chasers  Orange turrets\nLava/spinners/cracked floors kill  Switches/buttons open gates  Death resets coins"
 	layer.add_child(hint)
 	var leave_button := Button.new()
 	leave_button.text = "Leave Game"
@@ -592,6 +791,12 @@ func _check_deaths() -> void:
 				killed = true
 				break
 		if killed:
+			continue
+		if _turret_hit(pos):
+			_kill_player(peer_id)
+			continue
+		if _crumble_collapsed_at(pos):
+			_kill_player(peer_id)
 			continue
 		if _spinner_hit(pos):
 			_kill_player(peer_id)
@@ -816,6 +1021,32 @@ func sync_chasers(positions: PackedVector2Array) -> void:
 	chaser_targets = Array(positions)
 
 
+@rpc("authority", "call_remote", "unreliable")
+func sync_turrets(charges: PackedFloat32Array, aims: PackedVector2Array, positions: PackedVector2Array) -> void:
+	for i in range(turret_data.size()):
+		if i < charges.size():
+			turret_data[i]["charge"] = float(charges[i])
+		if i < aims.size():
+			turret_data[i]["aim"] = aims[i]
+	projectile_targets = Array(positions)
+	var snap := projectile_positions.size() != projectile_targets.size()
+	if not snap:
+		for i in range(projectile_positions.size()):
+			if projectile_positions[i].distance_to(projectile_targets[i]) > 128.0:
+				snap = true
+				break
+	if snap:
+		projectile_positions = projectile_targets.duplicate()
+	features_node.set_turrets(turret_data, projectile_positions)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func sync_crumbles(states: PackedInt32Array, timers: PackedFloat32Array) -> void:
+	crumble_states = Array(states)
+	crumble_timers = Array(timers)
+	features_node.set_crumbles(crumble_data, crumble_states, crumble_timers)
+
+
 @rpc("authority", "call_remote", "reliable")
 func respawn_me(pos: Vector2) -> void:
 	if local_player != null:
@@ -907,12 +1138,22 @@ func request_snapshot() -> void:
 	if not NetworkManager.is_host:
 		return
 	var sender := multiplayer.get_remote_sender_id()
+	var charges := PackedFloat32Array()
+	var aims := PackedVector2Array()
+	for turret in turret_data:
+		charges.append(float(turret["charge"]))
+		aims.append(turret["aim"])
 	rpc_id(sender, "sync_snapshot", {
 		"coins": coin_collected.duplicate(),
 		"switches": switch_states.duplicate(),
 		"buttons": PackedFloat32Array(button_remaining),
 		"spinners": PackedFloat32Array(spinner_angles),
 		"chasers": PackedVector2Array(chaser_positions),
+		"turret_charges": charges,
+		"turret_aims": aims,
+		"projectiles": PackedVector2Array(projectile_positions),
+		"crumble_states": PackedInt32Array(crumble_states),
+		"crumble_timers": PackedFloat32Array(crumble_timers),
 		"deaths": deaths,
 		"solved": solved,
 	})
@@ -929,6 +1170,19 @@ func sync_snapshot(snapshot: Dictionary) -> void:
 	chaser_targets = Array(snapshot.get("chasers", PackedVector2Array()))
 	chaser_positions = chaser_targets.duplicate()
 	features_node.set_chasers(chaser_positions)
+	var charges: PackedFloat32Array = snapshot.get("turret_charges", PackedFloat32Array())
+	var aims: PackedVector2Array = snapshot.get("turret_aims", PackedVector2Array())
+	for i in range(turret_data.size()):
+		if i < charges.size():
+			turret_data[i]["charge"] = float(charges[i])
+		if i < aims.size():
+			turret_data[i]["aim"] = aims[i]
+	projectile_targets = Array(snapshot.get("projectiles", PackedVector2Array()))
+	projectile_positions = projectile_targets.duplicate()
+	features_node.set_turrets(turret_data, projectile_positions)
+	crumble_states = Array(snapshot.get("crumble_states", PackedInt32Array()))
+	crumble_timers = Array(snapshot.get("crumble_timers", PackedFloat32Array()))
+	features_node.set_crumbles(crumble_data, crumble_states, crumble_timers)
 	deaths = snapshot["deaths"]
 	solved = snapshot["solved"]
 	_apply_coins()

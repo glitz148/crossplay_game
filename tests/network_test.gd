@@ -93,6 +93,14 @@ func _expected_conveyors(room: int) -> int:
 	return LevelDataScript.ROOMS[room].get("conveyors", []).size()
 
 
+func _expected_turrets(room: int) -> int:
+	return LevelDataScript.ROOMS[room].get("turrets", []).size()
+
+
+func _expected_crumbles(room: int) -> int:
+	return LevelDataScript.ROOMS[room].get("crumbles", []).size()
+
+
 func _internal_pillars(room: int) -> int:
 	var grid: Array = LevelDataScript.ROOMS[room]["grid"]
 	var count := 0
@@ -328,6 +336,8 @@ func _run_host() -> void:
 		_check(game.spinner_data.size() == _expected_spinners(room), "room %d has %d spinning bars" % [room + 1, _expected_spinners(room)])
 		_check(game.chaser_data.size() == _expected_chasers(room), "room %d has %d chasers" % [room + 1, _expected_chasers(room)])
 		_check(game.features_node.conveyors.size() == _expected_conveyors(room), "room %d has %d conveyors" % [room + 1, _expected_conveyors(room)])
+		_check(game.turret_data.size() == _expected_turrets(room), "room %d has %d turrets" % [room + 1, _expected_turrets(room)])
+		_check(game.crumble_data.size() == _expected_crumbles(room), "room %d has %d crumbling tiles" % [room + 1, _expected_crumbles(room)])
 		_check(_internal_pillars(room) == 32, "room %d has a 32-pillar maze layout" % (room + 1))
 		_check(game.lava_positions.size() == _expected_cells(room, "L"), "room %d has %d lava tiles" % [room + 1, _expected_cells(room, "L")])
 		_check(game.switch_positions.size() == _expected_cells(room, "S"), "room %d has %d switches" % [room + 1, _expected_cells(room, "S")])
@@ -336,6 +346,38 @@ func _run_host() -> void:
 		if room > 0:
 			for peer_id in game.player_spawn:
 				game.invuln_until[peer_id] = game.enemy_time + 60.0
+		if not game.turret_data.is_empty():
+			game.local_player.position = _chaser_lure_pos(game)
+			var charged: bool = await _poll(func() -> bool: return is_instance_valid(game) and float(game.turret_data[0]["charge"]) > 0.0, 6.0)
+			_check(charged, "host turret telegraphs its shot in room %d" % (room + 1))
+			var fired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game.projectile_positions.is_empty(), 6.0)
+			var projectile_moved := false
+			if fired:
+				var projectile_start: Vector2 = game.projectile_positions[0]
+				projectile_moved = await _poll(func() -> bool: return is_instance_valid(game) and not game.projectile_positions.is_empty() and game.projectile_positions[0].distance_to(projectile_start) > 5.0, 4.0)
+			_check(fired and projectile_moved, "host turret fires a moving projectile in room %d" % (room + 1))
+			_check(game._turret_hit(game.turret_data[0]["position"]), "turret hub has a live hit area")
+			_check(not game._projectile_can_travel(Vector2(32, 32)), "pillars block turret projectiles")
+			_check(not game._projectile_can_travel(game.player_spawn.get(HOST_ID, Vector2(128, 128))), "safe zones block turret projectiles")
+			game.local_player.position = game.player_spawn.get(HOST_ID, Vector2(128, 128))
+		if not game.crumble_data.is_empty():
+			var crumble_remote = _find_remote_player(game)
+			var crumble_ready := _reset_ack_pos(game)
+			var ready: bool = await _poll(func() -> bool: return is_instance_valid(crumble_remote) and crumble_remote.remote_target.distance_to(crumble_ready) < 40.0, 6.0)
+			_check(ready, "client acknowledges crumble test readiness in room %d" % (room + 1))
+			var crumble_pos: Vector2 = game.crumble_data[0]["position"]
+			game.local_player.position = crumble_pos
+			var warning: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 1, 4.0)
+			_check(warning, "host crumbling tile warns before collapse in room %d" % (room + 1))
+			var gone: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 2, 4.0)
+			_check(gone and game._crumble_collapsed_at(crumble_pos), "host crumbling tile collapses in room %d" % (room + 1))
+			var crumble_done := _reset_done_ack_pos(game)
+			var done: bool = await _poll(func() -> bool: return is_instance_valid(crumble_remote) and crumble_remote.remote_target.distance_to(crumble_done) < 40.0, 6.0)
+			_check(done, "client acknowledges crumble collapse in room %d" % (room + 1))
+			game.local_player.position = game.player_spawn.get(HOST_ID, Vector2(128, 128))
+			game.crumble_timers[0] = 0.15
+			var rearmed: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 0, 4.0)
+			_check(rearmed, "host crumbling tile rearms in room %d" % (room + 1))
 		if not game.chaser_data.is_empty():
 			game.local_player.position = _chaser_lure_pos(game)
 			var chaser_start: Array = game.chaser_positions.duplicate()
@@ -556,11 +598,29 @@ func _run_client() -> void:
 		_check(game.spinner_data.size() == _expected_spinners(room), "client room %d spinning bar count" % (room + 1))
 		_check(game.chaser_data.size() == _expected_chasers(room), "client room %d chaser count" % (room + 1))
 		_check(game.features_node.conveyors.size() == _expected_conveyors(room), "client room %d conveyor count" % (room + 1))
+		_check(game.turret_data.size() == _expected_turrets(room), "client room %d turret count" % (room + 1))
+		_check(game.crumble_data.size() == _expected_crumbles(room), "client room %d crumbling tile count" % (room + 1))
 		_check(_internal_pillars(room) == 32, "client room %d has a 32-pillar maze layout" % (room + 1))
 		_check(game.lava_positions.size() == _expected_cells(room, "L"), "client room %d lava count" % (room + 1))
 		_check(game.switch_positions.size() == _expected_cells(room, "S"), "client room %d switch count" % (room + 1))
 		_check(game.button_positions.size() == _expected_cells(room, "B"), "client room %d button count" % (room + 1))
 		_check(game.gate_bodies.size() == _expected_cells(room, "D") + _expected_cells(room, "E"), "client room %d gate count" % (room + 1))
+		if not game.turret_data.is_empty():
+			var fired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game.projectile_positions.is_empty(), 8.0)
+			var projectile_moved := false
+			if fired:
+				var projectile_start: Vector2 = game.projectile_positions[0]
+				projectile_moved = await _poll(func() -> bool: return is_instance_valid(game) and not game.projectile_positions.is_empty() and game.projectile_positions[0].distance_to(projectile_start) > 5.0, 4.0)
+			_check(fired and projectile_moved, "client sees turret projectiles move in room %d" % (room + 1))
+		if not game.crumble_data.is_empty():
+			game.local_player.position = _reset_ack_pos(game)
+			var warning: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 1, 6.0)
+			_check(warning, "client sees crumble warning in room %d" % (room + 1))
+			var gone: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 2, 6.0)
+			_check(gone, "client sees crumble collapse in room %d" % (room + 1))
+			game.local_player.position = _reset_done_ack_pos(game)
+			var rearmed: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 0, 6.0)
+			_check(rearmed, "client sees crumble tile rearm in room %d" % (room + 1))
 		if not game.chaser_data.is_empty():
 			var chaser_start: Array = game.chaser_positions.duplicate()
 			var chasers_moved: bool = await _poll(func() -> bool: return is_instance_valid(game) and _chaser_positions_changed(game, chaser_start), 4.0)

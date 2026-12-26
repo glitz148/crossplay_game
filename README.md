@@ -2,7 +2,7 @@
 
 A top-down 2D cooperative dodging game for **up to 4 players**, inspired by *World's Hardest Game*. Built with **Godot 4** (GDScript, no plugins, no external assets — all visuals are drawn in code).
 
-Dodge patrolling red enemies, spinning orange bars, and purple chasers, collect every coin, and get the **whole team** into the green goal zone. One touch from a hazard and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score and **all collected coins respawn for everyone**. Every room is a **32-pillar maze** with two cyan speed pads and four animated visual themes; selected rooms add green conveyor floors, and odd-numbered rooms add linked purple portals. Lava rooms add deadly animated tiles, spinning bars and chasers add moving hazards, conveyor floors redirect movement, and multiplayer rooms add team switches or timed buttons with synchronized gates. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN or an internet room-code relay; everyone else joins by IP or a six-character code. **Touchscreen supported** (on-screen joystick).
+Dodge patrolling enemies, spinning bars, purple chasers, and turret projectiles, collect every coin, and get the **whole team** into the green goal zone. One touch from a hazard and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score and **all collected coins respawn for everyone**. Every room is a **32-pillar maze** with two cyan speed pads and four animated visual themes; selected rooms add green conveyor floors, and odd-numbered rooms add linked purple portals. Lava rooms add deadly animated tiles, spinning bars and chasers add moving hazards, turrets fire telegraphed shots, cracked floors collapse, conveyor floors redirect movement, and multiplayer rooms add team switches or timed buttons with synchronized gates. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN or an internet room-code relay; everyone else joins by IP or a six-character code. **Touchscreen supported** (on-screen joystick).
 
 ## Requirements
 
@@ -68,6 +68,8 @@ Every room has **32 internal pillars** and **2 boost pads**; odd-numbered rooms 
 - **Lava:** rooms 5, 10, 15, and 20
 - **Chasers:** rooms 2, 6, 10, 15, and 20 (seven total)
 - **Conveyors:** rooms 2, 6, 9, 13, 16, and 19 (12 tiles total)
+- **Turrets:** rooms 3, 8, 12, and 17 (five total, with pillars blocking shots)
+- **Crumbling floors:** rooms 3, 8, 12, and 17 (eight tiles total)
 - **Spinning bars:** rooms 6, 9, 13, 16, and 19 (seven bars total; later rooms add faster and paired bars)
 - **Team switches:** rooms 4, 11, and 18
 - **Timed buttons:** rooms 7 and 14
@@ -99,8 +101,10 @@ Every room has **32 internal pillars** and **2 boost pads**; odd-numbered rooms 
 
 - **Enemies** patrol back and forth along waypoint paths (some loop around a circuit). Touching one costs you a respawn at your spawn point and +1 to the team death counter.
 - **Chasers:** purple diamonds pursue the nearest player outside safe zones using host-side grid pathfinding around pillars and gates. They move slower than players, repath four times per second, return home beyond their leash radius, and cannot enter spawn or goal safe zones. Contact causes the usual respawn and team coin reset.
+- **Turrets:** orange hubs lock their aim during a **0.65 s telegraph**, then fire host-synchronized projectiles. Pillars and gates block shots, and projectiles despawn at spawn/goal safe zones, so walls provide real cover. Touching a hub or projectile causes the usual respawn and coin reset.
 - **Death resets coins:** every collected coin in the room respawns for the whole team whenever any player dies. A 0.75 s pickup lockout makes the reset visible and prevents instant re-collection. Switches stay active and button timers continue.
 - **Lava:** orange animated tiles kill on contact just like enemies, including the respawn and team coin reset. Spawn protection also protects against lava.
+- **Crumbling floors:** cracked tiles flash a warning shortly after being stepped on, collapse into a deadly pit, and later rearm. Players must leave a tile before it can trigger again. Anyone standing in the pit when it collapses gets the usual respawn and team coin reset.
 - **Spinning bars:** red-orange lines rotate around a glowing hub. Contact causes a respawn and the usual team coin reset. Their angles are host-synchronized, and their sweeps are placed clear of walls, spawns, goals, portals, and boost pads so those areas remain safe.
 - **Pillar mazes:** every room has 32 internal pillars creating alternate routes and chokepoints. Every spawn, coin, goal, switch, button, boost, portal, conveyor, and chaser hub is validated as reachable; objective routes are also checked with gates closed.
 - **Team switches:** cyan lever switches stay active once touched. Activate every switch in the room to open its orange `D` gates permanently and satisfy the goal requirement.
@@ -133,13 +137,13 @@ scripts/
   touch_controls.gd        On-screen joystick (auto-visible on touch devices)
   main.gd                  Screen switching on network signals (with retire grace period)
   lobby.gd                 Lobby UI logic
-  game.gd                  Level building, enemy/spinner math, chaser pathfinding, and
-                           server-authoritative hazards, objectives, wins, and gameplay RPCs
-  room_features.gd         Animated themes, decor, conveyors, portals, chasers, and spinners
+  game.gd                  Level building, hazard AI/pathfinding, turret projectiles,
+                           crumbling floors, objectives, wins, and gameplay RPCs
+  room_features.gd         Animated themes, decor, conveyors, chasers, spinners, turrets, and pits
   player.gd                Keyboard/touch movement, boosts, conveyors, position sync, death flash
   enemy.gd                 Enemy visual
   coin.gd                  Coin visual + collect/reset animations
-  level_data.gd            Pillar rooms + enemies, chasers, conveyors, spinners, and portals
+  level_data.gd            Pillar rooms + enemies, chasers, conveyors, spinners, turrets, and crumbles
 relay/
   relay_server.gd/.tscn    Room-code control server and raw WebSocket game router
 tests/
@@ -152,12 +156,12 @@ tests/
 
 - **LAN:** star topology over ENet (UDP, port `7000`, max 4 peers).
 - **Internet room codes:** players make outbound WebSocket connections to a room on the relay. The relay assigns peer IDs and forwards packets but does not run game logic. The player-host keeps authority through a dynamic host peer ID; relay broadcasts exclude the relay itself.
-- **Host is authoritative** for enemies, chasers, spinning bars, deaths, coins, portals, switches, buttons, gates, and the win condition in both transports.
-- **Enemies, chasers, and spinning bars** are computed on the host from deterministic patrol, grid-pathfinding, and rotation math, then broadcast at **20 Hz** (unreliable); clients interpolate smoothly.
+- **Host is authoritative** for enemies, chasers, spinning bars, turrets, projectiles, crumbling floors, deaths, coins, portals, switches, buttons, gates, and the win condition in both transports.
+- **Hazards** are computed on the host from deterministic patrol, grid-pathfinding, rotation, turret, projectile, and collapse-cycle logic, then broadcast at **20 Hz** (unreliable); clients interpolate smoothly.
 - **Movement is client-authoritative**: each player moves locally and sends positions to the host 20×/sec; the host rebroadcasts to the other clients, which interpolate. Deaths are judged on the host using the latest synced positions.
-- **Deaths:** the host detects enemy, chaser, lava, or spinning-bar contact, tells the victim to respawn (targeted reliable RPC), resets every collected coin, reliably syncs the coin states, and broadcasts the death for the counter + red flash effect.
+- **Deaths:** the host detects enemy, chaser, turret, projectile, lava, spinning-bar, or collapsed-floor contact, tells the victim to respawn (targeted reliable RPC), resets every collected coin, reliably syncs the coin states, and broadcasts the death for the counter + red flash effect.
 - **Portals:** the host detects portal contact for local and remote players, then reliably broadcasts the linked exit position so every client teleports the same player.
-- **Late joiners** get the player list + current room, then request a state snapshot (coins, switches, button timers, spinner angles, chaser positions, deaths, solved).
+- **Late joiners** get the player list + current room, then request a state snapshot (coins, switches, button timers, spinner angles, chaser positions, turret charges/aims, projectiles, crumble states/timers, deaths, solved).
 
 ### RPC reference
 
@@ -169,6 +173,8 @@ tests/
 | Game | `sync_enemies` | host → clients | Enemy positions (unreliable, 20 Hz) |
 | Game | `sync_spinners` | host → clients | Spinning-bar angles (unreliable, 20 Hz) |
 | Game | `sync_chasers` | host → clients | Chaser positions (unreliable, 20 Hz) |
+| Game | `sync_turrets` | host → clients | Turret charges/aims and projectile positions (20 Hz) |
+| Game | `sync_crumbles` | host → clients | Crumbling-tile states and timers (20 Hz) |
 | Game | `respawn_me` | host → victim | Respawn at spawn point |
 | Game | `sync_teleport` | host → all | Linked portal exit for one player |
 | Game | `player_died` | host → all | Death event + counter + flash |
@@ -181,7 +187,7 @@ tests/
 
 ## Edit or add rooms
 
-Rooms live in `scripts/level_data.gd` (`ROOMS`). Each room has a `name`, a `grid` (ASCII), an `enemies` array, a `boosts` array, a `portals` array, and optional `spinners`, `chasers`, and `conveyors` arrays. Visual themes cycle automatically by room index; cosmetic decor is generated deterministically from the floor layout.
+Rooms live in `scripts/level_data.gd` (`ROOMS`). Each room has a `name`, a `grid` (ASCII), an `enemies` array, a `boosts` array, a `portals` array, and optional `spinners`, `chasers`, `conveyors`, `turrets`, and `crumbles` arrays. Visual themes cycle automatically by room index; cosmetic decor is generated deterministically from the floor layout.
 
 ASCII legend (each character = one 64×64 tile):
 
@@ -227,6 +233,12 @@ Room feature format:
 "conveyors": [
 	{"cell": [6, 3], "dir": [1, 0], "strength": 80.0},
 ],
+"turrets": [
+	{"cell": [13, 3], "interval": 2.8, "speed": 150.0, "phase": 0.8},
+],
+"crumbles": [
+	{"cell": [6, 5], "delay": 1.1, "respawn": 4.0},
+],
 ```
 
 - `boosts`: `cell` is the pad's tile coordinate; `dir` is a unit vector controlling the animated chevrons. Standing anywhere on the pad grants the speed multiplier.
@@ -234,12 +246,14 @@ Room feature format:
 - `spinners`: `cell` is the hub's tile coordinate and `radius` is the bar's half-length in tiles, so the bar extends in both directions. `speed` is radians per second (negative reverses direction), and `phase` is the starting angle in radians.
 - `chasers`: `cell` is the starting hub in tile coordinates and `speed` is pursuit speed in pixels per second. Chasers pathfind around pillars and gates, so keep their starting cell and neighboring cells open.
 - `conveyors`: `cell` is the floor tile, `dir` is the push direction, and `strength` is pixels per second added to player movement. Keep the tile and its neighbors open so players cannot be pinned against a pillar.
+- `turrets`: `cell` is the hub, `interval` is seconds between shots, `speed` is projectile speed in pixels per second, and `phase` is the initial delay. Every shot has a 0.65 s telegraph; pillars and safe zones block projectiles.
+- `crumbles`: `cell` is the floor tile, `delay` is the warning time before collapse, and `respawn` is the seconds until the tile rearms. Players must leave before it can trigger again.
 
-Keep every row the same length, enclose the map in walls, and maintain **32 internal pillars per room**. Keep enemy paths out of walls and away from spawn points. Place boost pads, portals, spinner hubs, chaser hubs, and conveyors on plain floor and keep them clear of spawns, goals, and other features. Keep each spinner's full sweep clear of walls, spawns, goals, portals, and boost pads; coins and enemy patrols may cross the sweep to create timing challenges. After every layout change, validate that all spawns, coins, goals, objectives, and features remain reachable, that objective routes work with gates closed, and that chaser paths and spinner sweeps remain clear. Add a room to `ROOMS` and it joins the rotation automatically.
+Keep every row the same length, enclose the map in walls, and maintain **32 internal pillars per room**. Keep enemy paths out of walls and away from spawn points. Place boost pads, portals, spinner hubs, chaser hubs, conveyors, turret hubs, and crumbling tiles on plain floor and keep them clear of spawns, goals, and other features. Keep each spinner's full sweep clear of walls, spawns, goals, portals, and boost pads; coins and enemy patrols may cross the sweep to create timing challenges. After every layout change, validate that all spawns, coins, goals, objectives, and features remain reachable, that objective routes work with gates closed, and that chaser paths, projectile cover, and spinner sweeps remain clear. Add a room to `ROOMS` and it joins the rotation automatically.
 
 ## Tests
 
-A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, **death-triggered coin resets on both peers**, boost-pad movement state, **host/client portal teleports + synchronization**, lava deaths, spinning-bar rotation/hit geometry/deaths + coin resets, **32-pillar layouts in every room**, conveyor force on both peers, chaser grid pathfinding + safe zones + movement sync, **client-activated team switches**, timed-button expiration/reactivation, synchronized gates, goal-requires-objectives, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
+A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, **death-triggered coin resets on both peers**, boost-pad movement state, **host/client portal teleports + synchronization**, lava deaths, spinning-bar rotation/hit geometry/deaths + coin resets, **32-pillar layouts in every room**, conveyor force on both peers, chaser grid pathfinding + safe zones + movement sync, turret telegraphs + projectile movement + cover, crumbling-tile warning + collapse + rearm cycles, **client-activated team switches**, timed-button expiration/reactivation, synchronized gates, goal-requires-objectives, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
 
 ```bash
 # Terminal 1 (host)
@@ -251,7 +265,7 @@ godot --headless --path . res://tests/network_test.tscn -- --role=client
 
 Each process prints `TEST PASS` / `TEST FAIL` lines and exits non-zero on failure.
 
-The room-code suite starts a loopback-only relay, one host, and three clients, then **plays through all 20 rooms with four players**. It verifies registration, dynamic authority, movement forwarding from every client, synchronized room layouts, **32-pillar route validation in every room** and physical navigation in the navigation-focused mazes, conveyor force on every peer, chaser pathfinding + safe zones + a remote chaser death and coin reset, spinning-bar rotation and hit synchronization on every peer, a remote spinner death and coin reset, two remote clients activating permanent switches, a remote lava death that resets coins collected by all four players, and timed-button activation, expiration, leave/re-enter reactivation, and gate synchronization on every peer. Lobby broadcasts and graceful disconnects are checked at the end.
+The room-code suite starts a loopback-only relay, one host, and three clients, then **plays through all 20 rooms with four players**. It verifies registration, dynamic authority, movement forwarding from every client, synchronized room layouts, **32-pillar route validation in every room** and physical navigation in the navigation-focused mazes, conveyor force on every peer, chaser pathfinding + safe zones + a remote chaser death and coin reset, turret telegraph/projectile sync + a remote projectile death, remote crumble warning + collapse death + rearm, spinning-bar rotation and hit synchronization on every peer, a remote spinner death and coin reset, two remote clients activating permanent switches, a remote lava death that resets coins collected by all four players, and timed-button activation, expiration, leave/re-enter reactivation, and gate synchronization on every peer. Lobby broadcasts and graceful disconnects are checked at the end.
 
 ```bash
 GODOT=/path/to/godot tests/run_online_test.sh

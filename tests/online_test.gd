@@ -149,6 +149,20 @@ func _first_conveyor_room() -> int:
 	return -1
 
 
+func _first_turret_room() -> int:
+	for i in range(LevelDataScript.ROOMS.size()):
+		if not LevelDataScript.ROOMS[i].get("turrets", []).is_empty():
+			return i
+	return -1
+
+
+func _first_crumble_room() -> int:
+	for i in range(LevelDataScript.ROOMS.size()):
+		if not LevelDataScript.ROOMS[i].get("crumbles", []).is_empty():
+			return i
+	return -1
+
+
 func _first_chaser_room() -> int:
 	for i in range(LevelDataScript.ROOMS.size()):
 		if not LevelDataScript.ROOMS[i].get("chasers", []).is_empty():
@@ -332,6 +346,8 @@ func _validate_room(game, room: int) -> bool:
 	ok = _check(game.spinner_data.size() == LevelDataScript.ROOMS[room].get("spinners", []).size(), "room %d spinner count" % (room + 1)) and ok
 	ok = _check(game.chaser_data.size() == LevelDataScript.ROOMS[room].get("chasers", []).size(), "room %d chaser count" % (room + 1)) and ok
 	ok = _check(game.features_node.conveyors.size() == LevelDataScript.ROOMS[room].get("conveyors", []).size(), "room %d conveyor count" % (room + 1)) and ok
+	ok = _check(game.turret_data.size() == LevelDataScript.ROOMS[room].get("turrets", []).size(), "room %d turret count" % (room + 1)) and ok
+	ok = _check(game.crumble_data.size() == LevelDataScript.ROOMS[room].get("crumbles", []).size(), "room %d crumble count" % (room + 1)) and ok
 	ok = _check(_internal_pillars(room) == 32, "room %d has a 32-pillar maze layout" % (room + 1)) and ok
 	ok = _check(game.lava_positions.size() == _expected_cells(room, "L"), "room %d lava count" % (room + 1)) and ok
 	ok = _check(game.switch_positions.size() == _expected_cells(room, "S"), "room %d switch count" % (room + 1)) and ok
@@ -347,6 +363,12 @@ func _validate_room(game, room: int) -> bool:
 		ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(objective), false).is_empty(), "room %d pillar route reaches switch" % (room + 1)) and ok
 	for objective in game.button_positions:
 		ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(objective), false).is_empty(), "room %d pillar route reaches button" % (room + 1)) and ok
+	for turret in game.turret_data:
+		var turret_pos: Vector2 = turret["position"]
+		ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(turret_pos), false).is_empty(), "room %d pillar route reaches turret" % (room + 1)) and ok
+	for crumble in game.crumble_data:
+		var crumble_pos: Vector2 = crumble["position"]
+		ok = _check(not _find_path(game, game.player_spawn.values()[0], _position_cell(crumble_pos), false).is_empty(), "room %d pillar route reaches crumbling tile" % (room + 1)) and ok
 	return ok
 
 
@@ -460,6 +482,10 @@ func _run_host() -> void:
 			action_ok = await _host_spinners(game, room)
 		elif mechanic == "maze":
 			action_ok = await _host_maze(game, room)
+			if action_ok and room == _first_turret_room():
+				action_ok = await _host_turrets(game, room)
+			if action_ok and room == _first_crumble_room():
+				action_ok = await _host_crumbles(game, room)
 		elif mechanic == "switches":
 			action_ok = await _host_switches(game, room)
 		elif mechanic == "buttons":
@@ -523,6 +549,89 @@ func _host_switches(game, room: int) -> bool:
 	var events_ok := await _wait_events("switches_done", room, 20.0)
 	var host_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 5.0)
 	return _check(events_ok and host_done, "two remote clients activate permanent switches and all four peers see gates in room %d" % (room + 1))
+
+
+func _collect_available_coin(game) -> bool:
+	for i in range(game.coin_collected.size()):
+		if not bool(game.coin_collected[i]):
+			game.local_player.position = game.coin_positions[i]
+			return await _poll(func() -> bool: return is_instance_valid(game) and bool(game.coin_collected[i]), 5.0)
+	return true
+
+
+func _host_turrets(game, room: int) -> bool:
+	game.local_player.position = _chaser_lure_pos(game)
+	_command("turret_fire", {"room": room})
+	var charged: bool = await _poll(func() -> bool: return is_instance_valid(game) and float(game.turret_data[0]["charge"]) > 0.0, 6.0)
+	var charged_events := await _wait_events("turret_charged", room, 8.0)
+	var fired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game.projectile_positions.is_empty(), 6.0)
+	var fired_events := await _wait_events("turret_fired", room, 8.0)
+	var ok := _check(charged and charged_events and fired and fired_events, "all four peers see turret telegraph and projectile sync in room %d" % (room + 1))
+	if not ok:
+		return false
+	var turret: Dictionary = game.turret_data[0]
+	var interval: float = turret["interval"]
+	turret["charge"] = 0.0
+	turret["timer"] = 999.0
+	var projectile_pos: Vector2 = game.projectile_positions[0]
+	var velocity: Vector2 = game.projectile_velocities[0]
+	var lifetime: float = game.projectile_lifetimes[0]
+	game.projectile_velocities[0] = Vector2.ZERO
+	game.projectile_lifetimes[0] = 999.0
+	var coin_ready: bool = await _collect_available_coin(game)
+	if not _check(coin_ready, "team readies a collected coin for the projectile death"):
+		turret["timer"] = interval
+		game.projectile_velocities[0] = velocity
+		game.projectile_lifetimes[0] = lifetime
+		return false
+	game.local_player.position = _safe_pos(game)
+	var victim := client_peers[2]
+	var baseline: int = game.deaths
+	_prepare_host_room(game)
+	game.invuln_until[victim] = 0.0
+	_command("turret_die", {"room": room, "victim": victim, "baseline": baseline, "position": projectile_pos})
+	var died: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	turret["timer"] = interval
+	game.projectile_velocities[0] = velocity
+	game.projectile_lifetimes[0] = lifetime
+	_prepare_host_room(game)
+	var reset_events := await _wait_events("turret_reset", room, 10.0)
+	var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_player_at_spawn(game, victim), 5.0)
+	ok = _check(died and game.deaths == baseline + 1, "remote client dies once to a turret projectile and resets the team coin")
+	ok = _check(reset_events and respawned, "all four peers see the projectile coin reset and victim respawn") and ok
+	var ack_ok := await _host_ack(game, room)
+	return ok and ack_ok
+
+
+func _host_crumbles(game, room: int) -> bool:
+	var coin_ready: bool = await _collect_available_coin(game)
+	if not _check(coin_ready, "team readies a collected coin for the crumble death"):
+		return false
+	game.crumble_data[0]["delay"] = 0.8
+	game.local_player.position = _safe_pos(game)
+	var victim := client_peers[2]
+	var baseline: int = game.deaths
+	_prepare_host_room(game)
+	_command("crumble_victim", {"room": room, "victim": victim, "baseline": baseline, "tile": 0})
+	var warning: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 1, 5.0)
+	var warning_events := await _wait_events("crumble_warning", room, 8.0)
+	var ok := _check(warning and warning_events, "all four peers see the remote crumble warning")
+	if not ok:
+		return false
+	game.invuln_until[victim] = 0.0
+	var gone: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 2 and game.deaths > baseline and _no_coins_collected(game), 6.0)
+	var reset_events := await _wait_events("crumble_reset", room, 10.0)
+	_prepare_host_room(game)
+	var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_player_at_spawn(game, victim), 5.0)
+	ok = _check(gone and game.deaths == baseline + 1, "remote client dies once when the floor collapses and resets the team coin")
+	ok = _check(reset_events and respawned, "all four peers see the crumble coin reset and victim respawn") and ok
+	game.crumble_timers[0] = 0.15
+	_command("crumble_rearm", {"room": room, "tile": 0})
+	var rearmed: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[0]) == 0, 4.0)
+	var rearm_events := await _wait_events("crumble_rearmed", room, 8.0)
+	ok = _check(rearmed and rearm_events, "all four peers see the crumbling tile rearm") and ok
+	var ack_ok := await _host_ack(game, room)
+	return ok and ack_ok
 
 
 func _host_new_mechanics(game, room: int) -> bool:
@@ -734,6 +843,14 @@ func _run_client() -> void:
 				await _client_chaser_prepare(room)
 			"chaser_die":
 				await _client_chaser_die(room, data)
+			"turret_fire":
+				await _client_turret_fire(room)
+			"turret_die":
+				await _client_turret_die(room, data)
+			"crumble_victim":
+				await _client_crumble_victim(room, data)
+			"crumble_rearm":
+				await _client_crumble_rearm(room, data)
 			"spinner_rotate":
 				await _client_spinner_rotate(room)
 			"spinner_prepare":
@@ -866,6 +983,63 @@ func _client_chaser_die(room: int, data: Dictionary) -> void:
 		var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(_safe_pos(game)) <= 20.0, 5.0)
 		ok = _check(respawned, "chaser victim respawns at its spawn point") and ok
 	_send_event("chaser_reset", room, ok)
+
+
+func _client_turret_fire(room: int) -> void:
+	var game = main_node.game
+	var charged: bool = await _poll(func() -> bool: return is_instance_valid(game) and float(game.turret_data[0]["charge"]) > 0.0, 6.0)
+	var ok := _check(charged, "client sees turret telegraph in room %d" % (room + 1))
+	_send_event("turret_charged", room, ok)
+	var fired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game.projectile_positions.is_empty(), 6.0)
+	ok = _check(fired, "client sees turret projectile in room %d" % (room + 1)) and ok
+	_send_event("turret_fired", room, ok)
+
+
+func _client_turret_die(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var my_id := multiplayer.get_unique_id()
+	var victim := int(data["victim"])
+	var baseline := int(data["baseline"])
+	if my_id == victim:
+		game.local_player.position = data["position"]
+	else:
+		game.local_player.position = _safe_pos(game)
+	var reset: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	var ok := _check(reset, "client sees projectile death reset the team coin")
+	if my_id == victim:
+		var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(_safe_pos(game)) <= 20.0, 5.0)
+		ok = _check(respawned, "projectile victim respawns at its spawn point") and ok
+	_send_event("turret_reset", room, ok)
+
+
+func _client_crumble_victim(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var my_id := multiplayer.get_unique_id()
+	var victim := int(data["victim"])
+	var baseline := int(data["baseline"])
+	var tile := int(data["tile"])
+	var tile_pos: Vector2 = game.crumble_data[tile]["position"]
+	if my_id == victim:
+		game.local_player.position = tile_pos
+	else:
+		game.local_player.position = _safe_pos(game)
+	var warning: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[tile]) == 1, 5.0)
+	var ok := _check(warning, "client sees remote crumble warning")
+	_send_event("crumble_warning", room, ok)
+	var reset: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[tile]) == 2 and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	ok = _check(reset, "client sees floor collapse and team coin reset") and ok
+	if my_id == victim:
+		var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(_safe_pos(game)) <= 20.0, 5.0)
+		ok = _check(respawned, "crumble victim respawns at its spawn point") and ok
+	_send_event("crumble_reset", room, ok)
+
+
+func _client_crumble_rearm(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var tile := int(data["tile"])
+	var rearmed: bool = await _poll(func() -> bool: return is_instance_valid(game) and int(game.crumble_states[tile]) == 0, 4.0)
+	var ok := _check(rearmed, "client sees crumbling tile rearm")
+	_send_event("crumble_rearmed", room, ok)
 
 
 func _client_spinner_rotate(room: int) -> void:

@@ -116,6 +116,13 @@ const ROOMS := [
 		"portals": [
 			{"a": [1, 1], "b": [6, 7]},
 		],
+		"turrets": [
+			{"cell": [13, 3], "interval": 2.8, "speed": 150.0, "phase": 0.8},
+		],
+		"crumbles": [
+			{"cell": [6, 5], "delay": 1.1, "respawn": 4.0},
+			{"cell": [12, 8], "delay": 0.9, "respawn": 3.5},
+		],
 		"enemies": [
 			{"path": [[6, 4], [17, 4]], "speed": 168.0},
 			{"path": [[6, 4], [17, 4]], "speed": 168.0, "phase": 469.3},
@@ -318,6 +325,13 @@ const ROOMS := [
 		],
 		"portals": [
 		],
+		"turrets": [
+			{"cell": [12, 5], "interval": 2.5, "speed": 170.0, "phase": 0.4},
+		],
+		"crumbles": [
+			{"cell": [6, 2], "delay": 1.0, "respawn": 4.0},
+			{"cell": [10, 8], "delay": 0.85, "respawn": 3.5},
+		],
 		"enemies": [
 			{"path": [[13, 4], [2, 4]], "speed": 196.0},
 			{"path": [[13, 4], [2, 4]], "speed": 196.0, "phase": 469.3},
@@ -499,6 +513,13 @@ const ROOMS := [
 			{"cell": [7, 2], "dir": [1, 0]},
 		],
 		"portals": [
+		],
+		"turrets": [
+			{"cell": [16, 2], "interval": 2.2, "speed": 190.0, "phase": 0.6},
+		],
+		"crumbles": [
+			{"cell": [11, 2], "delay": 0.95, "respawn": 3.5},
+			{"cell": [17, 4], "delay": 0.8, "respawn": 3.0},
 		],
 		"enemies": [
 			{"path": [[6, 4], [17, 4]], "speed": 224.0},
@@ -744,6 +765,14 @@ const ROOMS := [
 		],
 		"portals": [
 			{"a": [3, 2], "b": [13, 7]},
+		],
+		"turrets": [
+			{"cell": [5, 4], "interval": 1.9, "speed": 210.0, "phase": 0.3},
+			{"cell": [10, 8], "interval": 1.7, "speed": 230.0, "phase": 1.0},
+		],
+		"crumbles": [
+			{"cell": [8, 8], "delay": 0.9, "respawn": 3.2},
+			{"cell": [6, 9], "delay": 0.75, "respawn": 3.0},
 		],
 		"enemies": [
 			{"path": [[13, 4], [2, 4]], "speed": 252.0},
