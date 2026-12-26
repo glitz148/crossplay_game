@@ -58,6 +58,7 @@ var local_player = null
 
 
 func _ready() -> void:
+	set_multiplayer_authority(NetworkManager.host_peer_id)
 	room_index = NetworkManager.current_room
 	room_count = LevelDataScript.ROOMS.size()
 	var room: Dictionary = LevelDataScript.ROOMS[room_index]
@@ -75,7 +76,7 @@ func _ready() -> void:
 		for peer_id in NetworkManager.players:
 			invuln_until[peer_id] = START_INVULN
 	elif NetworkManager.is_online():
-		rpc_id(1, "request_snapshot")
+		rpc_id(NetworkManager.host_peer_id, "request_snapshot")
 	_apply_hud()
 
 
@@ -88,7 +89,7 @@ func _physics_process(delta: float) -> void:
 		enemy_sync_timer += delta
 		if enemy_sync_timer >= ENEMY_SYNC_INTERVAL:
 			enemy_sync_timer = 0.0
-			rpc("sync_enemies", PackedVector2Array(enemy_positions))
+			NetworkManager.broadcast_rpc(self, "sync_enemies", [PackedVector2Array(enemy_positions)])
 		if not solved:
 			_check_portals()
 			_check_deaths()
@@ -297,12 +298,12 @@ func _on_server_players_changed() -> void:
 			var info: Dictionary = NetworkManager.players[peer_id]
 			_spawn_player(peer_id, info, players_node.get_child_count())
 			invuln_until[peer_id] = enemy_time + START_INVULN
-			rpc("spawn_player", peer_id, info)
+			NetworkManager.broadcast_rpc(self, "spawn_player", [peer_id, info])
 	for child in players_node.get_children():
 		var peer_id := str(child.name).trim_prefix("Player_").to_int()
 		if not NetworkManager.players.has(peer_id):
 			child.queue_free()
-			rpc("despawn_player", peer_id)
+			NetworkManager.broadcast_rpc(self, "despawn_player", [peer_id])
 
 
 func _server_view_position(player) -> Vector2:
@@ -350,7 +351,7 @@ func _kill_player(peer_id: int) -> void:
 		rpc_id(peer_id, "respawn_me", spawn)
 	_reset_coins()
 	player_died(peer_id, deaths)
-	rpc("player_died", peer_id, deaths)
+	NetworkManager.broadcast_rpc(self, "player_died", [peer_id, deaths])
 
 
 func _reset_coins() -> void:
@@ -363,7 +364,7 @@ func _reset_coins() -> void:
 		return
 	coin_lockout_until = enemy_time + COIN_RESET_LOCKOUT
 	_apply_coins()
-	rpc("sync_coins", coin_collected)
+	NetworkManager.broadcast_rpc(self, "sync_coins", [coin_collected])
 
 
 func speed_multiplier_at(pos: Vector2) -> float:
@@ -380,7 +381,7 @@ func _check_portals() -> void:
 			continue
 		portal_cooldown_until[peer_id] = enemy_time + PORTAL_COOLDOWN
 		sync_teleport(peer_id, target)
-		rpc("sync_teleport", peer_id, target)
+		NetworkManager.broadcast_rpc(self, "sync_teleport", [peer_id, target])
 
 
 func _check_coins() -> void:
@@ -397,7 +398,7 @@ func _check_coins() -> void:
 				break
 	if changed:
 		_apply_coins()
-		rpc("sync_coins", coin_collected)
+		NetworkManager.broadcast_rpc(self, "sync_coins", [coin_collected])
 
 
 func _check_win() -> void:
@@ -411,7 +412,7 @@ func _check_win() -> void:
 	solved = true
 	win_timer = WIN_RETURN_DELAY
 	_apply_hud()
-	rpc("sync_solved", true)
+	NetworkManager.broadcast_rpc(self, "sync_solved", [true])
 
 
 func _apply_coins() -> void:
@@ -510,7 +511,7 @@ func relay_position(pos: Vector2) -> void:
 		return
 	player.remote_target = pos
 	player.has_remote_target = true
-	rpc("apply_position", sender, pos)
+	NetworkManager.broadcast_rpc(self, "apply_position", [sender, pos])
 
 
 @rpc("authority", "call_remote", "unreliable")

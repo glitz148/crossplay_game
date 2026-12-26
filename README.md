@@ -2,12 +2,13 @@
 
 A top-down 2D cooperative dodging game for **up to 4 players**, inspired by *World's Hardest Game*. Built with **Godot 4** (GDScript, no plugins, no external assets — all visuals are drawn in code).
 
-Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score and **all collected coins respawn for everyone**. Every room has two cyan speed pads, four animated visual themes with cosmetic props, and odd-numbered rooms add linked purple portals. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN; everyone else joins by IP. **Touchscreen supported** (on-screen joystick).
+Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score and **all collected coins respawn for everyone**. Every room has two cyan speed pads, four animated visual themes with cosmetic props, and odd-numbered rooms add linked purple portals. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN or an internet room-code relay; everyone else joins by IP or a six-character code. **Touchscreen supported** (on-screen joystick).
 
 ## Requirements
 
 - **Godot 4.7+** (standard build, not .NET). Verified on **4.7.1** and **4.8**.
-- No assets needed.
+- No assets, plugins, or WebRTC extension needed.
+- LAN play needs no server. Internet room codes need a separately deployed relay; a public relay is not started by the game.
 
 ## Run it
 
@@ -19,6 +20,36 @@ Dodge patrolling red enemies, collect every coin, and get the **whole team** int
    - **Host:** press **Start Game** (solo start is allowed for practice).
 4. Survive all 20 rooms; after the last one everyone returns to the lobby.
 5. Same-machine test: host, then run a second instance and join via `127.0.0.1`.
+
+## Internet room codes
+
+### Play with a code
+
+The shared project must already contain the relay address from `scripts/online_config.gd`, and the relay must be running.
+
+1. Both players open the same project version and press **F5**.
+2. The host enters a name and clicks **Host Online**.
+3. The host sends the displayed **6-character room code** to the other players by chat.
+4. Each other player enters that code and clicks **Join with Code**.
+5. The host clicks **Start Game** once everyone appears in the player list.
+
+Players do not enter IP addresses, open ports, install extensions, or edit code. Up to 4 players can share a room.
+
+### Run a relay locally
+
+```bash
+godot --headless --path . res://relay/relay_server.tscn -- --bind=127.0.0.1 --port=9080
+```
+
+The default `DEFAULT_RELAY_URL` is `ws://127.0.0.1:9080`. Room game ports are allocated from `9100` upward. The bind address defaults to loopback for safe local use.
+
+### Deploy a relay for internet play
+
+- Deploy `relay/relay_server.tscn` on a server you control with Godot 4.7+.
+- Set its `--bind`, `--port`, `--room-port-start`, `--public-host`, and `--public-scheme` arguments for that server. The control port and every allocated room port must be reachable by players; the default room range is `9100`–`9199`.
+- Set `DEFAULT_RELAY_URL` in `scripts/online_config.gd` to the control WebSocket URL **before sharing the project**.
+- Use `wss://` through a TLS-capable WebSocket reverse proxy for internet play. The relay does not terminate TLS itself, so the proxy must cover both the control port and room ports. Restrict the port range and add connection/rate limits at the proxy.
+- Room codes are capabilities, not user accounts. Share them only with intended players. The relay limits rooms to 4 players, allocates at most 100 rooms, and caps control packets at 16 KiB.
 
 ## Controls
 
@@ -80,7 +111,9 @@ scenes/
   coin.tscn                Collectible coin visual (gold, pulsing, respawns on death)
 scripts/
   input_setup.gd           Registers keyboard input actions in code
-  network_manager.gd       Autoload: ENet host/join, player registry, room progression, lobby RPCs
+  network_manager.gd       Autoload: ENet/relay host/join, player registry, room progression, lobby RPCs
+  online_config.gd         Default relay URL and command-line override
+  signaling_client.gd      Room-code control WebSocket client
   touch_input.gd           Autoload: shared touch state (joystick vector)
   touch_controls.gd        On-screen joystick (auto-visible on touch devices)
   main.gd                  Screen switching on network signals (with retire grace period)
@@ -92,14 +125,19 @@ scripts/
   enemy.gd                 Enemy visual
   coin.gd                  Coin visual + collect/reset animations
   level_data.gd            ASCII rooms + enemies, boost pads, and portals (edit levels here!)
+relay/
+  relay_server.gd/.tscn    Room-code control server and raw WebSocket game router
 tests/
-  network_test.gd/.tscn    Headless two-process integration test (plays through all 20 rooms)
+  network_test.gd/.tscn    Headless two-process LAN integration test (plays through all 20 rooms)
+  online_test.gd/.tscn     Room-code registration, authority, movement, and disconnect test
+  run_online_test.sh       Loopback relay + four-player online test runner
 ```
 
 ## Networking model
 
-- **Star topology over ENet** (UDP, port `7000`, max 4 peers). Clients only talk to the host; the host relays.
-- **Host is authoritative** for enemies, deaths, coins, portals, and the win condition.
+- **LAN:** star topology over ENet (UDP, port `7000`, max 4 peers).
+- **Internet room codes:** players make outbound WebSocket connections to a room on the relay. The relay assigns peer IDs and forwards packets but does not run game logic. The player-host keeps authority through a dynamic host peer ID; relay broadcasts exclude the relay itself.
+- **Host is authoritative** for enemies, deaths, coins, portals, and the win condition in both transports.
 - **Enemies** are computed on the host from deterministic patrol math (ping-pong or loop along waypoints) and broadcast at **20 Hz** (unreliable); clients interpolate smoothly.
 - **Movement is client-authoritative**: each player moves locally and sends positions to the host 20×/sec; the host rebroadcasts to the other clients, which interpolate. Deaths are judged on the host using the latest synced positions.
 - **Deaths:** the host detects enemy contact, tells the victim to respawn (targeted reliable RPC), resets every collected coin, reliably syncs the coin states, and broadcasts the death for the counter + red flash effect.
@@ -177,11 +215,16 @@ godot --headless --path . res://tests/network_test.tscn -- --role=client
 
 Each process prints `TEST PASS` / `TEST FAIL` lines and exits non-zero on failure.
 
+The room-code suite starts a loopback-only relay, one host, and three clients, then verifies four-player registration, dynamic authority, game start, movement forwarding, lobby broadcasts, and graceful disconnects:
+
+```bash
+GODOT=/path/to/godot tests/run_online_test.sh
+```
+
 ## Next steps (ideas)
 
-- More levels: moving walls, chasing enemies, teleporters, narrow mazes.
+- More levels: moving walls, chasing enemies, lava, narrow mazes, and multiplayer switches.
 - Sprite art, sound effects, particles (current visuals are code-drawn).
 - Gamepad support (input actions are registered in `input_setup.gd`).
-- Internet play via WebRTC or a relay instead of LAN ENet.
 - Per-player lives / score attack mode with a timer.
 - Add a `.gitignore` containing `.godot/` (Godot's generated cache) before committing locally.

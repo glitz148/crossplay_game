@@ -63,9 +63,9 @@ func _physics_process(delta: float) -> void:
 			if sync_timer >= SYNC_INTERVAL and game != null and NetworkManager.is_online():
 				sync_timer = 0.0
 				if NetworkManager.is_host:
-					game.rpc("apply_position", peer_id, position)
+					NetworkManager.broadcast_rpc(game, "apply_position", [peer_id, position])
 				else:
-					game.rpc_id(1, "relay_position", position)
+					game.rpc_id(NetworkManager.host_peer_id, "relay_position", position)
 	elif has_remote_target:
 		position = position.lerp(remote_target, clampf(delta * 10.0, 0.0, 1.0))
 
