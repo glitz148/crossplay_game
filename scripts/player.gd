@@ -48,9 +48,12 @@ func _physics_process(delta: float) -> void:
 	if is_multiplayer_authority():
 		if input_enabled:
 			var dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+			if TouchInput.enabled:
+				dir = (dir + TouchInput.move_vector).limit_length(1.0)
 			velocity = dir * SPEED
 			move_and_slide()
 			_try_push(dir)
+			_try_interact()
 			sync_timer += delta
 			if sync_timer >= SYNC_INTERVAL and game != null and NetworkManager.is_online():
 				sync_timer = 0.0
@@ -73,5 +76,25 @@ func _try_push(dir: Vector2) -> void:
 			var push_dir := Vector2i(-roundi(normal.x), -roundi(normal.y))
 			if absi(push_dir.x) + absi(push_dir.y) == 1:
 				push_timer = PUSH_COOLDOWN_LOCAL
-				game.rpc_id(1, "request_push", collider.block_id, push_dir)
+				if NetworkManager.is_host:
+					game.request_push(peer_id, collider.block_id, push_dir)
+				else:
+					game.rpc_id(1, "request_push", peer_id, collider.block_id, push_dir)
 				return
+
+
+func _try_interact() -> void:
+	if game == null:
+		return
+	var pressed := Input.is_action_just_pressed("interact")
+	if TouchInput.enabled:
+		pressed = TouchInput.consume_interact() or pressed
+	if not pressed:
+		return
+	var lever_id: int = game.find_lever_near(position)
+	if lever_id < 0:
+		return
+	if NetworkManager.is_host:
+		game.request_lever(peer_id, lever_id)
+	else:
+		game.rpc_id(1, "request_lever", peer_id, lever_id)

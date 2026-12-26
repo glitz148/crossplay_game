@@ -10,12 +10,18 @@ config/features=PackedStringArray("4.8", "GL Compatibility")
 
 InputSetup="*res://scripts/input_setup.gd"
 NetworkManager="*res://scripts/network_manager.gd"
+TouchInput="*res://scripts/touch_input.gd"
 
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
+window/handheld/orientation=0
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=true
 
 [rendering]
 

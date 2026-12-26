@@ -5,8 +5,11 @@ signal connection_succeeded
 signal connection_failed
 signal disconnected_from_server
 signal game_started
+signal room_changed
 signal returned_to_lobby
 signal left_game
+
+const LevelDataScript := preload("res://scripts/level_data.gd")
 
 const DEFAULT_PORT := 7000
 const MAX_PLAYERS := 4
@@ -22,6 +25,7 @@ var local_name := "Player"
 var is_host := false
 var game_in_progress := false
 var online := false
+var current_room := 0
 
 
 func _ready() -> void:
@@ -46,6 +50,7 @@ func host_game(player_name: String) -> bool:
 	online = true
 	is_host = true
 	game_in_progress = false
+	current_room = 0
 	players = {1: {"name": local_name, "color_index": 0}}
 	players_changed.emit()
 	return true
@@ -62,6 +67,7 @@ func join_game(address: String, player_name: String) -> bool:
 	online = true
 	is_host = false
 	game_in_progress = false
+	current_room = 0
 	players = {}
 	return true
 
@@ -71,6 +77,7 @@ func leave_game() -> void:
 	online = false
 	is_host = false
 	game_in_progress = false
+	current_room = 0
 	players = {}
 	if multiplayer.multiplayer_peer != null:
 		multiplayer.multiplayer_peer.close()
@@ -84,7 +91,18 @@ func start_game() -> void:
 	if not is_host or not online:
 		return
 	game_in_progress = true
-	rpc("start_game_all", players)
+	current_room = 0
+	rpc("start_game_all", players, current_room)
+
+
+func advance_room() -> void:
+	if not is_host or not online:
+		return
+	if current_room + 1 < LevelDataScript.ROOMS.size():
+		current_room += 1
+		rpc("room_changed_all", current_room)
+	else:
+		return_to_lobby()
 
 
 func return_to_lobby() -> void:
@@ -121,6 +139,7 @@ func _on_server_disconnected() -> void:
 	online = false
 	is_host = false
 	game_in_progress = false
+	current_room = 0
 	players = {}
 	multiplayer.multiplayer_peer = null
 	players_changed.emit()
@@ -140,7 +159,7 @@ func register_player(player_name: String) -> void:
 	}
 	rpc("receive_players", players)
 	if game_in_progress:
-		rpc_id(sender, "start_game_all", players)
+		rpc_id(sender, "start_game_all", players, current_room)
 	players_changed.emit()
 
 
@@ -151,10 +170,17 @@ func receive_players(player_list: Dictionary) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func start_game_all(player_list: Dictionary) -> void:
+func start_game_all(player_list: Dictionary, room_index: int) -> void:
 	players = player_list
+	current_room = room_index
 	game_in_progress = true
 	game_started.emit()
+
+
+@rpc("authority", "call_local", "reliable")
+func room_changed_all(room_index: int) -> void:
+	current_room = room_index
+	room_changed.emit()
 
 
 @rpc("authority", "call_local", "reliable")
