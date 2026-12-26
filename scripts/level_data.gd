@@ -205,7 +205,7 @@ const ROOMS := [
 		],
 	},
 	{
-		"name": "Reverse",
+		"name": "Reverse Spin",
 		"mechanic": "dodge",
 		"grid": [
 			"####################",
@@ -226,6 +226,9 @@ const ROOMS := [
 			{"cell": [18, 3], "dir": [-1, 0]},
 		],
 		"portals": [
+		],
+		"spinners": [
+			{"cell": [8, 5], "radius": 2.0, "speed": 1.2, "phase": 0.0},
 		],
 		"enemies": [
 			{"path": [[14, 5], [4, 5]], "speed": 140.0},
@@ -339,6 +342,9 @@ const ROOMS := [
 		],
 		"portals": [
 			{"a": [3, 1], "b": [12, 1]},
+		],
+		"spinners": [
+			{"cell": [10, 5], "radius": 2.0, "speed": 1.35, "phase": 0.4},
 		],
 		"enemies": [
 			{"path": [[8, 3], [3, 3], [3, 8], [8, 8]], "speed": 210.0, "loop": true},
@@ -492,7 +498,7 @@ const ROOMS := [
 		],
 	},
 	{
-		"name": "Orbit II",
+		"name": "Orbit II Spin",
 		"mechanic": "dodge",
 		"grid": [
 			"####################",
@@ -514,6 +520,10 @@ const ROOMS := [
 		],
 		"portals": [
 			{"a": [1, 4], "b": [18, 9]},
+		],
+		"spinners": [
+			{"cell": [9, 4], "radius": 1.75, "speed": 1.55, "phase": 0.2},
+			{"cell": [10, 7], "radius": 1.75, "speed": -1.85, "phase": 1.1},
 		],
 		"enemies": [
 			{"path": [[11, 3], [16, 3], [16, 8], [11, 8]], "speed": 240.0, "loop": true},
@@ -632,7 +642,7 @@ const ROOMS := [
 		],
 	},
 	{
-		"name": "Crossfire IV",
+		"name": "Crossfire IV Spin",
 		"mechanic": "dodge",
 		"grid": [
 			"####################",
@@ -653,6 +663,9 @@ const ROOMS := [
 			{"cell": [9, 2], "dir": [1, 0]},
 		],
 		"portals": [
+		],
+		"spinners": [
+			{"cell": [10, 5], "radius": 2.0, "speed": 2.0, "phase": 0.6},
 		],
 		"enemies": [
 			{"path": [[13, 2], [13, 9]], "speed": 198.0},
@@ -768,7 +781,7 @@ const ROOMS := [
 		],
 	},
 	{
-		"name": "Impossible",
+		"name": "Impossible Spin",
 		"mechanic": "dodge",
 		"grid": [
 			"####################",
@@ -790,6 +803,10 @@ const ROOMS := [
 		],
 		"portals": [
 			{"a": [18, 1], "b": [7, 8]},
+		],
+		"spinners": [
+			{"cell": [10, 2], "radius": 1.25, "speed": 2.4, "phase": 0.0},
+			{"cell": [10, 6], "radius": 1.25, "speed": -2.1, "phase": 0.8},
 		],
 		"enemies": [
 			{"path": [[14, 2], [2, 2]], "speed": 380.0},

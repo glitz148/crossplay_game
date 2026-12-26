@@ -19,6 +19,7 @@ const PORTAL_COOLDOWN := 1.25
 const OBJECTIVE_DISTANCE := 30.0
 const BUTTON_DURATION := 6.0
 const BUTTON_SYNC_INTERVAL := 0.1
+const SPINNER_HIT_DISTANCE := 22.0
 
 @onready var features_node = $Features
 @onready var walls_node: Node2D = $Walls
@@ -40,6 +41,10 @@ var enemy_positions: Array = []
 var enemy_targets: Array = []
 var enemy_time := 0.0
 var enemy_sync_timer := 0.0
+
+var spinner_data: Array = []
+var spinner_angles: Array = []
+var spinner_targets: Array = []
 
 var coins: Array = []
 var coin_positions: Array = []
@@ -83,6 +88,7 @@ func _ready() -> void:
 	_parse_level()
 	features_node.setup(room, room_index, goal_rect)
 	_build_walls()
+	_build_spinners(room.get("spinners", []))
 	_initialize_objectives()
 	_apply_objectives()
 	_build_enemies(room.get("enemies", []))
@@ -101,6 +107,7 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if NetworkManager.is_host:
 		enemy_time += delta
+		_update_spinners()
 		_update_button_remaining()
 		for i in range(enemies.size()):
 			enemy_positions[i] = _enemy_pos(enemy_data[i], enemy_time)
@@ -109,6 +116,8 @@ func _physics_process(delta: float) -> void:
 		if enemy_sync_timer >= ENEMY_SYNC_INTERVAL:
 			enemy_sync_timer = 0.0
 			NetworkManager.broadcast_rpc(self, "sync_enemies", [PackedVector2Array(enemy_positions)])
+			if not spinner_data.is_empty():
+				NetworkManager.broadcast_rpc(self, "sync_spinners", [PackedFloat32Array(spinner_angles)])
 		if not solved:
 			_check_objectives()
 			_check_portals()
@@ -133,6 +142,11 @@ func _physics_process(delta: float) -> void:
 		for i in range(enemies.size()):
 			if i < enemy_targets.size():
 				enemies[i].position = enemies[i].position.lerp(enemy_targets[i], clampf(delta * 12.0, 0.0, 1.0))
+		if not spinner_data.is_empty():
+			for i in range(spinner_angles.size()):
+				if i < spinner_targets.size():
+					spinner_angles[i] = lerp_angle(float(spinner_angles[i]), float(spinner_targets[i]), clampf(delta * 12.0, 0.0, 1.0))
+			features_node.set_spinners(spinner_data, spinner_angles)
 		for i in range(button_remaining.size()):
 			button_remaining[i] = maxf(0.0, float(button_remaining[i]) - delta)
 		_apply_objectives()
@@ -189,6 +203,39 @@ func _build_walls() -> void:
 				gate_shapes.append(shape)
 				gate_kinds.append(cell)
 				gate_open_states.append(false)
+
+
+func _build_spinners(defs: Array) -> void:
+	for def in defs:
+		var cell: Array = def["cell"]
+		var phase := float(def.get("phase", 0.0))
+		spinner_data.append({
+			"center": _tile_center(Vector2i(cell[0], cell[1])),
+			"radius": float(def.get("radius", 2.0)) * TILE,
+			"speed": float(def.get("speed", 1.0)),
+			"phase": phase,
+		})
+		spinner_angles.append(phase)
+		spinner_targets.append(phase)
+	features_node.set_spinners(spinner_data, spinner_angles)
+
+
+func _update_spinners() -> void:
+	if spinner_data.is_empty():
+		return
+	for i in range(spinner_data.size()):
+		spinner_angles[i] = fposmod(float(spinner_data[i]["phase"]) + enemy_time * float(spinner_data[i]["speed"]), TAU)
+	features_node.set_spinners(spinner_data, spinner_angles)
+
+
+func _spinner_hit(pos: Vector2) -> bool:
+	for i in range(spinner_data.size()):
+		var center: Vector2 = spinner_data[i]["center"]
+		var offset := Vector2.from_angle(float(spinner_angles[i])) * float(spinner_data[i]["radius"])
+		var closest := Geometry2D.get_closest_point_to_segment(pos, center - offset, center + offset)
+		if pos.distance_to(closest) < SPINNER_HIT_DISTANCE:
+			return true
+	return false
 
 
 func _build_enemies(defs: Array) -> void:
@@ -274,7 +321,7 @@ func _build_hud() -> void:
 	var hint := Label.new()
 	hint.position = Vector2(16, 682)
 	hint.add_theme_font_size_override("font_size", 16)
-	hint.text = "WASD / joystick    Cyan: boost    Purple: portal    Lava kills    Switches/buttons open gates    Death resets coins"
+	hint.text = "WASD / joystick    Cyan: boost    Purple: portal    Lava/spinners kill    Switches/buttons open gates    Death resets coins"
 	layer.add_child(hint)
 	var leave_button := Button.new()
 	leave_button.text = "Leave Game"
@@ -376,10 +423,16 @@ func _check_deaths() -> void:
 		if lava_cells.has(tile):
 			_kill_player(peer_id)
 			continue
+		var killed := false
 		for epos in enemy_positions:
 			if pos.distance_to(epos) < HIT_DISTANCE:
 				_kill_player(peer_id)
+				killed = true
 				break
+		if killed:
+			continue
+		if _spinner_hit(pos):
+			_kill_player(peer_id)
 
 
 func _kill_player(peer_id: int) -> void:
@@ -587,6 +640,11 @@ func sync_enemies(positions: PackedVector2Array) -> void:
 	enemy_targets = Array(positions)
 
 
+@rpc("authority", "call_remote", "unreliable")
+func sync_spinners(angles: PackedFloat32Array) -> void:
+	spinner_targets = Array(angles)
+
+
 @rpc("authority", "call_remote", "reliable")
 func respawn_me(pos: Vector2) -> void:
 	if local_player != null:
@@ -682,6 +740,7 @@ func request_snapshot() -> void:
 		"coins": coin_collected.duplicate(),
 		"switches": switch_states.duplicate(),
 		"buttons": PackedFloat32Array(button_remaining),
+		"spinners": PackedFloat32Array(spinner_angles),
 		"deaths": deaths,
 		"solved": solved,
 	})
@@ -692,6 +751,9 @@ func sync_snapshot(snapshot: Dictionary) -> void:
 	coin_collected = snapshot["coins"]
 	switch_states = snapshot.get("switches", [])
 	button_remaining = Array(snapshot.get("buttons", PackedFloat32Array()))
+	spinner_targets = Array(snapshot.get("spinners", PackedFloat32Array()))
+	spinner_angles = spinner_targets.duplicate()
+	features_node.set_spinners(spinner_data, spinner_angles)
 	deaths = snapshot["deaths"]
 	solved = snapshot["solved"]
 	_apply_coins()

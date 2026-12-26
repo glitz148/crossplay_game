@@ -2,7 +2,7 @@
 
 A top-down 2D cooperative dodging game for **up to 4 players**, inspired by *World's Hardest Game*. Built with **Godot 4** (GDScript, no plugins, no external assets — all visuals are drawn in code).
 
-Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score and **all collected coins respawn for everyone**. Every room has two cyan speed pads, four animated visual themes with cosmetic props, and odd-numbered rooms add linked purple portals. Maze rooms add wall layouts, lava rooms add deadly animated tiles, and multiplayer rooms add team switches or timed buttons with synchronized gates. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN or an internet room-code relay; everyone else joins by IP or a six-character code. **Touchscreen supported** (on-screen joystick).
+Dodge patrolling red enemies and spinning orange bars, collect every coin, and get the **whole team** into the green goal zone. One touch from a hazard and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score and **all collected coins respawn for everyone**. Every room has two cyan speed pads, four animated visual themes with cosmetic props, and odd-numbered rooms add linked purple portals. Maze rooms add wall layouts, lava rooms add deadly animated tiles, spinning bars rotate through later dodge rooms, and multiplayer rooms add team switches or timed buttons with synchronized gates. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN or an internet room-code relay; everyone else joins by IP or a six-character code. **Touchscreen supported** (on-screen joystick).
 
 ## Requirements
 
@@ -66,6 +66,7 @@ Every room has **2 boost pads**; odd-numbered rooms also have **1 linked portal 
 
 - **Mazes:** rooms 3, 8, 12, and 17
 - **Lava:** rooms 5, 10, 15, and 20
+- **Spinning bars:** rooms 6, 9, 13, 16, and 19 (seven bars total; later rooms add faster and paired bars)
 - **Team switches:** rooms 4, 11, and 18
 - **Timed buttons:** rooms 7 and 14
 
@@ -76,20 +77,20 @@ Every room has **2 boost pads**; odd-numbered rooms also have **1 linked portal 
 | 3 | Pillars Maze | 9 | 3 | 192 |
 | 4 | Orbit Switches | 12 | 4 | 204 |
 | 5 | Hardest Lava | 18 | 5 | 264 |
-| 6 | Reverse (mirrored) | 9 | 1 | 168 |
+| 6 | Reverse Spin (mirrored) | 9 | 1 | 168 |
 | 7 | Crossfire II Buttons (mirrored) | 12 | 3 | 182 |
 | 8 | Slalom Maze (mirrored) | 12 | 5 | 224 |
 | 9 | Ring of Fire (mirrored) | 15 | 6 | 238 |
 | 10 | Gauntlet Lava (mirrored) | 24 | 7 | 308 |
 | 11 | Crossfire III Switches | 15 | 4 | 218 |
 | 12 | Pillar Hell Maze | 15 | 5 | 256 |
-| 13 | Orbit II | 18 | 7 | 272 |
+| 13 | Orbit II Spin | 18 | 7 | 272 |
 | 14 | Onslaught Buttons | 27 | 8 | 352 |
 | 15 | Bullet Hell Lava (mirrored) | 15 | 3 | 227 |
-| 16 | Crossfire IV (mirrored) | 18 | 5 | 246 |
+| 16 | Crossfire IV Spin (mirrored) | 18 | 5 | 246 |
 | 17 | Pillar Storm Maze (mirrored) | 18 | 7 | 302 |
 | 18 | Final Orbit Switches (mirrored) | 21 | 8 | 306 |
-| 19 | Impossible (mirrored) | 30 | 9 | 400 |
+| 19 | Impossible Spin (mirrored) | 30 | 9 | 400 |
 | 20 | The End Lava | 33 | 10 | 400 |
 
 ## Rules
@@ -97,6 +98,7 @@ Every room has **2 boost pads**; odd-numbered rooms also have **1 linked portal 
 - **Enemies** patrol back and forth along waypoint paths (some loop around a circuit). Touching one costs you a respawn at your spawn point and +1 to the team death counter.
 - **Death resets coins:** every collected coin in the room respawns for the whole team whenever any player dies. A 0.75 s pickup lockout makes the reset visible and prevents instant re-collection. Switches stay active and button timers continue.
 - **Lava:** orange animated tiles kill on contact just like enemies, including the respawn and team coin reset. Spawn protection also protects against lava.
+- **Spinning bars:** red-orange lines rotate around a glowing hub. Contact causes a respawn and the usual team coin reset. Their angles are host-synchronized, and their sweeps are placed clear of walls, spawns, goals, portals, and boost pads so those areas remain safe.
 - **Mazes:** internal walls create alternate routes and chokepoints. Every spawn, coin, goal, switch, button, boost, and portal is validated as reachable.
 - **Team switches:** cyan lever switches stay active once touched. Activate every switch in the room to open its orange `D` gates permanently and satisfy the goal requirement.
 - **Timed buttons:** purple buttons open their orange `E` gates for **6 seconds**. Leave and re-enter a button to trigger it again. The goal counts only while a button timer is active, so one player can trigger it while teammates regroup.
@@ -127,13 +129,13 @@ scripts/
   touch_controls.gd        On-screen joystick (auto-visible on touch devices)
   main.gd                  Screen switching on network signals (with retire grace period)
   lobby.gd                 Lobby UI logic
-  game.gd                  Level building, enemy patrol math, server-authoritative
-                           deaths/coins/portals/win logic, and all gameplay RPCs
-  room_features.gd         Animated themes, cosmetic decor, boost pads, and portal visuals
+  game.gd                  Level building, enemy/spinner math, server-authoritative
+                           deaths/coins/portals/objectives/win logic, and gameplay RPCs
+  room_features.gd         Animated themes, decor, boost pads, portals, and spinning-bar visuals
   player.gd                Local movement (keyboard + touch), boosts, position sync, death flash
   enemy.gd                 Enemy visual
   coin.gd                  Coin visual + collect/reset animations
-  level_data.gd            ASCII rooms + enemies, boost pads, and portals (edit levels here!)
+  level_data.gd            ASCII rooms + enemies, spinners, boost pads, and portals
 relay/
   relay_server.gd/.tscn    Room-code control server and raw WebSocket game router
 tests/
@@ -146,12 +148,12 @@ tests/
 
 - **LAN:** star topology over ENet (UDP, port `7000`, max 4 peers).
 - **Internet room codes:** players make outbound WebSocket connections to a room on the relay. The relay assigns peer IDs and forwards packets but does not run game logic. The player-host keeps authority through a dynamic host peer ID; relay broadcasts exclude the relay itself.
-- **Host is authoritative** for enemies, deaths, coins, portals, switches, buttons, gates, and the win condition in both transports.
-- **Enemies** are computed on the host from deterministic patrol math (ping-pong or loop along waypoints) and broadcast at **20 Hz** (unreliable); clients interpolate smoothly.
+- **Host is authoritative** for enemies, spinning bars, deaths, coins, portals, switches, buttons, gates, and the win condition in both transports.
+- **Enemies and spinning bars** are computed on the host from deterministic patrol/rotation math and broadcast at **20 Hz** (unreliable); clients interpolate smoothly.
 - **Movement is client-authoritative**: each player moves locally and sends positions to the host 20×/sec; the host rebroadcasts to the other clients, which interpolate. Deaths are judged on the host using the latest synced positions.
-- **Deaths:** the host detects enemy contact, tells the victim to respawn (targeted reliable RPC), resets every collected coin, reliably syncs the coin states, and broadcasts the death for the counter + red flash effect.
+- **Deaths:** the host detects enemy, lava, or spinning-bar contact, tells the victim to respawn (targeted reliable RPC), resets every collected coin, reliably syncs the coin states, and broadcasts the death for the counter + red flash effect.
 - **Portals:** the host detects portal contact for local and remote players, then reliably broadcasts the linked exit position so every client teleports the same player.
-- **Late joiners** get the player list + current room, then request a state snapshot (coins, switches, button timers, deaths, solved).
+- **Late joiners** get the player list + current room, then request a state snapshot (coins, switches, button timers, spinner angles, deaths, solved).
 
 ### RPC reference
 
@@ -161,6 +163,7 @@ tests/
 | NetworkManager | `start_game_all` / `room_changed_all` / `return_to_lobby_all` | host → all | Run flow and room progression |
 | Game | `relay_position` / `apply_position` | client → host → clients | Position sync (unreliable, 20 Hz) |
 | Game | `sync_enemies` | host → clients | Enemy positions (unreliable, 20 Hz) |
+| Game | `sync_spinners` | host → clients | Spinning-bar angles (unreliable, 20 Hz) |
 | Game | `respawn_me` | host → victim | Respawn at spawn point |
 | Game | `sync_teleport` | host → all | Linked portal exit for one player |
 | Game | `player_died` | host → all | Death event + counter + flash |
@@ -173,7 +176,7 @@ tests/
 
 ## Edit or add rooms
 
-Rooms live in `scripts/level_data.gd` (`ROOMS`). Each room has a `name`, a `grid` (ASCII), an `enemies` array, a `boosts` array, and a `portals` array. Visual themes cycle automatically by room index; cosmetic decor is generated deterministically from the floor layout.
+Rooms live in `scripts/level_data.gd` (`ROOMS`). Each room has a `name`, a `grid` (ASCII), an `enemies` array, a `boosts` array, a `portals` array, and an optional `spinners` array. Visual themes cycle automatically by room index; cosmetic decor is generated deterministically from the floor layout.
 
 ASCII legend (each character = one 64×64 tile):
 
@@ -210,16 +213,20 @@ Room feature format:
 "portals": [
 	{"a": [18, 3], "b": [1, 8]},
 ],
+"spinners": [
+	{"cell": [10, 5], "radius": 2.0, "speed": 1.35, "phase": 0.4},
+],
 ```
 
 - `boosts`: `cell` is the pad's tile coordinate; `dir` is a unit vector controlling the animated chevrons. Standing anywhere on the pad grants the speed multiplier.
 - `portals`: `a` and `b` are linked tile coordinates. Stepping into either ring teleports the player to the other.
+- `spinners`: `cell` is the hub's tile coordinate and `radius` is the bar's half-length in tiles, so the bar extends in both directions. `speed` is radians per second (negative reverses direction), and `phase` is the starting angle in radians.
 
-Keep every row the same length, enclose the map in walls, and keep enemy paths out of walls and away from spawn points. Place features on plain floor and keep them clear of spawns, coins, goals, other features, and patrol routes. Add a room to `ROOMS` and it joins the rotation automatically.
+Keep every row the same length, enclose the map in walls, and keep enemy paths out of walls and away from spawn points. Place boost pads, portals, and spinner hubs on plain floor and keep them clear of spawns, goals, and other features. Keep each spinner's full sweep clear of walls, spawns, goals, portals, and boost pads; coins and enemy patrols may cross the sweep to create timing challenges. Add a room to `ROOMS` and it joins the rotation automatically.
 
 ## Tests
 
-A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, **death-triggered coin resets on both peers**, boost-pad movement state, **host/client portal teleports + synchronization**, lava deaths, maze layouts, **client-activated team switches**, timed-button expiration/reactivation, synchronized gates, goal-requires-objectives, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
+A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, **death-triggered coin resets on both peers**, boost-pad movement state, **host/client portal teleports + synchronization**, lava deaths, spinning-bar rotation/hit geometry/deaths + coin resets, maze layouts, **client-activated team switches**, timed-button expiration/reactivation, synchronized gates, goal-requires-objectives, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
 
 ```bash
 # Terminal 1 (host)
@@ -231,7 +238,7 @@ godot --headless --path . res://tests/network_test.tscn -- --role=client
 
 Each process prints `TEST PASS` / `TEST FAIL` lines and exits non-zero on failure.
 
-The room-code suite starts a loopback-only relay, one host, and three clients, then **plays through all 20 rooms with four players**. It verifies registration, dynamic authority, movement forwarding from every client, synchronized room layouts, **physical maze navigation by the whole team**, two remote clients activating permanent switches, a remote lava death that resets coins collected by all four players, and timed-button activation, expiration, leave/re-enter reactivation, and gate synchronization on every peer. Lobby broadcasts and graceful disconnects are checked at the end.
+The room-code suite starts a loopback-only relay, one host, and three clients, then **plays through all 20 rooms with four players**. It verifies registration, dynamic authority, movement forwarding from every client, synchronized room layouts, **physical maze navigation by the whole team**, spinning-bar rotation and hit synchronization on every peer, a remote spinner death and coin reset, two remote clients activating permanent switches, a remote lava death that resets coins collected by all four players, and timed-button activation, expiration, leave/re-enter reactivation, and gate synchronization on every peer. Lobby broadcasts and graceful disconnects are checked at the end.
 
 ```bash
 GODOT=/path/to/godot tests/run_online_test.sh

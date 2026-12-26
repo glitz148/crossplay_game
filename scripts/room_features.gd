@@ -62,6 +62,8 @@ var switch_states: Array = []
 var button_remaining: Array = []
 var switch_gate_open := true
 var button_gate_open := true
+var spinner_data: Array = []
+var spinner_angles: Array = []
 
 
 func setup(room: Dictionary, index: int, p_goal_rect: Rect2) -> void:
@@ -132,6 +134,12 @@ func set_objectives(states: Array, remaining: Array) -> void:
 		if float(value) > 0.0:
 			button_gate_open = true
 			break
+	queue_redraw()
+
+
+func set_spinners(data: Array, angles: Array) -> void:
+	spinner_data = data
+	spinner_angles = angles
 	queue_redraw()
 
 
@@ -218,11 +226,29 @@ func _draw() -> void:
 	for pair in portal_pairs:
 		_draw_portal(pair["a"])
 		_draw_portal(pair["b"])
+	for i in range(spinner_data.size()):
+		if i < spinner_angles.size():
+			_draw_spinner(spinner_data[i], float(spinner_angles[i]))
 	for i in range(14):
 		var mx := fposmod(float(i * 83 + room_index * 37), world_rect.size.x)
 		var my := fposmod(float(i * 47 + room_index * 61) + sin(elapsed * 0.4 + i) * 18.0, world_rect.size.y)
 		var alpha := 0.08 + (sin(elapsed * 1.3 + i) + 1.0) * 0.025
 		draw_circle(Vector2(mx, my), 1.5, Color(1, 1, 1, alpha))
+
+
+func _draw_spinner(data: Dictionary, angle: float) -> void:
+	var center: Vector2 = data["center"]
+	var offset := Vector2.from_angle(angle) * float(data["radius"])
+	var endpoint_a := center - offset
+	var endpoint_b := center + offset
+	draw_line(endpoint_a, endpoint_b, Color(1.0, 0.2, 0.12, 0.16), 20.0, true)
+	draw_line(endpoint_a, endpoint_b, Color("ff6257"), 9.0, true)
+	draw_line(endpoint_a, endpoint_b, Color("ffe0a3"), 3.0, true)
+	draw_circle(endpoint_a, 6.0, Color("ff6257"))
+	draw_circle(endpoint_b, 6.0, Color("ff6257"))
+	draw_circle(center, 14.0, Color(1.0, 0.35, 0.2, 0.2))
+	draw_circle(center, 9.0, Color("ff6257"))
+	draw_circle(center, 4.0, Color("ffe0a3"))
 
 
 func _draw_decor(item: Dictionary) -> void:

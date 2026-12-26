@@ -132,6 +132,22 @@ func _first_room_with(cell: String) -> int:
 	return -1
 
 
+func _first_spinner_room() -> int:
+	for i in range(LevelDataScript.ROOMS.size()):
+		if not LevelDataScript.ROOMS[i].get("spinners", []).is_empty():
+			return i
+	return -1
+
+
+func _spinner_angles_changed(game, start: Array) -> bool:
+	if game.spinner_angles.size() != start.size():
+		return true
+	for i in range(start.size()):
+		if absf(wrapf(float(game.spinner_angles[i]) - float(start[i]), -PI, PI)) > 0.05:
+			return true
+	return false
+
+
 func _gates_open(game) -> bool:
 	for open in game.gate_open_states:
 		if not open:
@@ -257,6 +273,7 @@ func _validate_room(game, room: int) -> bool:
 	ok = _check(game.coins.size() == _expected_cells(room, "C"), "room %d coin count" % (room + 1)) and ok
 	ok = _check(game.features_node.boost_pads.size() == LevelDataScript.ROOMS[room].get("boosts", []).size(), "room %d boost count" % (room + 1)) and ok
 	ok = _check(game.features_node.portal_pairs.size() == LevelDataScript.ROOMS[room].get("portals", []).size(), "room %d portal count" % (room + 1)) and ok
+	ok = _check(game.spinner_data.size() == LevelDataScript.ROOMS[room].get("spinners", []).size(), "room %d spinner count" % (room + 1)) and ok
 	ok = _check(game.lava_positions.size() == _expected_cells(room, "L"), "room %d lava count" % (room + 1)) and ok
 	ok = _check(game.switch_positions.size() == _expected_cells(room, "S"), "room %d switch count" % (room + 1)) and ok
 	ok = _check(game.button_positions.size() == _expected_cells(room, "B"), "room %d button count" % (room + 1)) and ok
@@ -375,6 +392,8 @@ func _run_host() -> void:
 		var action_ok := false
 		if room == 0:
 			action_ok = await _host_move(game, room)
+		elif not LevelDataScript.ROOMS[room].get("spinners", []).is_empty():
+			action_ok = await _host_spinners(game, room)
 		elif mechanic == "maze":
 			action_ok = await _host_maze(game, room)
 		elif mechanic == "switches":
@@ -440,6 +459,39 @@ func _host_switches(game, room: int) -> bool:
 	var events_ok := await _wait_events("switches_done", room, 20.0)
 	var host_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 5.0)
 	return _check(events_ok and host_done, "two remote clients activate permanent switches and all four peers see gates in room %d" % (room + 1))
+
+
+func _host_spinners(game, room: int) -> bool:
+	var spinner_start: Array = game.spinner_angles.duplicate()
+	_command("spinner_rotate", {"room": room})
+	var host_spun: bool = await _poll(func() -> bool: return is_instance_valid(game) and _spinner_angles_changed(game, spinner_start), 4.0)
+	var rotated := await _wait_events("spinner_rotated", room, 8.0)
+	var spinner_center: Vector2 = game.spinner_data[0]["center"]
+	var geometry: bool = game._spinner_hit(spinner_center) and not game._spinner_hit(_safe_pos(game))
+	var ok := _check(host_spun and rotated and geometry, "all four peers see rotating spinner hit areas in room %d" % (room + 1))
+	if not ok:
+		return false
+	if room != _first_spinner_room():
+		return await _host_ack(game, room)
+	game.local_player.position = game.coin_positions[0]
+	_command("spinner_prepare", {"room": room})
+	var coin_ready: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.coin_collected.size() > 0 and game.coin_collected[0], 5.0)
+	var prepared := await _wait_events("spinner_prepared", room, 8.0)
+	if not _check(coin_ready and prepared, "team readies a collected coin for the remote spinner death"):
+		return false
+	game.local_player.position = _safe_pos(game)
+	var victim := client_peers[2]
+	var baseline: int = game.deaths
+	_prepare_host_room(game)
+	game.invuln_until[victim] = 0.0
+	_command("spinner_die", {"room": room, "victim": victim, "baseline": baseline})
+	var died: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	_prepare_host_room(game)
+	var reset_events := await _wait_events("spinner_reset", room, 10.0)
+	var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and _remote_player_at_spawn(game, victim), 5.0)
+	ok = _check(died and game.deaths == baseline + 1, "remote client dies once on a spinning bar and resets the team coin")
+	ok = _check(reset_events and respawned, "all four peers see the spinner coin reset and victim respawn") and ok
+	return ok
 
 
 func _host_lava(game, room: int) -> bool:
@@ -530,6 +582,12 @@ func _run_client() -> void:
 				await _client_maze(room)
 			"switches":
 				await _client_switches(room, data)
+			"spinner_rotate":
+				await _client_spinner_rotate(room)
+			"spinner_prepare":
+				await _client_spinner_prepare(room)
+			"spinner_die":
+				await _client_spinner_die(room, data)
 			"lava_prepare":
 				await _client_lava_prepare(room, data)
 			"lava_safe":
@@ -610,6 +668,40 @@ func _client_switches(room: int, data: Dictionary) -> void:
 	var permanent: bool = await _poll(func() -> bool: return is_instance_valid(game) and _objectives_done(game), 3.0)
 	ok = _check(permanent, "client sees switches remain active after leaving in room %d" % (room + 1)) and ok
 	_send_event("switches_done", room, ok)
+
+
+func _client_spinner_rotate(room: int) -> void:
+	var game = main_node.game
+	var spinner_start: Array = game.spinner_angles.duplicate()
+	var spun: bool = await _poll(func() -> bool: return is_instance_valid(game) and _spinner_angles_changed(game, spinner_start), 4.0)
+	var spinner_center: Vector2 = game.spinner_data[0]["center"]
+	var geometry: bool = game._spinner_hit(spinner_center) and not game._spinner_hit(_safe_pos(game))
+	var ok := _check(spun and geometry, "client sees rotating spinner hit areas in room %d" % (room + 1))
+	_send_event("spinner_rotated", room, ok)
+
+
+func _client_spinner_prepare(room: int) -> void:
+	var game = main_node.game
+	game.local_player.position = _safe_pos(game)
+	await get_tree().create_timer(0.35).timeout
+	_send_event("spinner_prepared", room, true)
+
+
+func _client_spinner_die(room: int, data: Dictionary) -> void:
+	var game = main_node.game
+	var my_id := multiplayer.get_unique_id()
+	var victim := int(data["victim"])
+	var baseline := int(data["baseline"])
+	if my_id == victim:
+		game.local_player.position = game.spinner_data[0]["center"]
+	else:
+		game.local_player.position = _safe_pos(game)
+	var reset: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline and _no_coins_collected(game), 8.0)
+	var ok := _check(reset, "client sees spinning bar death reset the team coin")
+	if my_id == victim:
+		var respawned: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(_safe_pos(game)) <= 20.0, 5.0)
+		ok = _check(respawned, "spinner victim respawns at its spawn point") and ok
+	_send_event("spinner_reset", room, ok)
 
 
 func _client_lava_prepare(room: int, data: Dictionary) -> void:
