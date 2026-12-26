@@ -33,26 +33,26 @@ Touch controls appear automatically on touch devices / mobile exports. Landscape
 
 | # | Room | Enemies | Coins | Max speed |
 |---|---|---|---|---|
-| 1 | Warm Up | 2 | 0 | 144 |
-| 2 | Crossfire | 3 | 2 | 156 |
-| 3 | Pillars | 3 | 3 | 192 |
-| 4 | Orbit | 4 | 4 | 204 |
-| 5 | Hardest | 6 | 5 | 264 |
-| 6 | Reverse (mirrored) | 3 | 1 | 168 |
-| 7 | Crossfire II (mirrored) | 4 | 3 | 182 |
-| 8 | Slalom (mirrored) | 4 | 5 | 224 |
-| 9 | Ring of Fire (mirrored) | 5 | 6 | 238 |
-| 10 | Gauntlet (mirrored) | 8 | 7 | 308 |
-| 11 | Crossfire III | 5 | 4 | 218 |
-| 12 | Pillar Hell | 5 | 5 | 256 |
-| 13 | Orbit II | 6 | 7 | 272 |
-| 14 | Onslaught | 9 | 8 | 352 |
-| 15 | Bullet Hell (mirrored) | 5 | 3 | 227 |
-| 16 | Crossfire IV (mirrored) | 6 | 5 | 246 |
-| 17 | Pillar Storm (mirrored) | 6 | 7 | 302 |
-| 18 | Final Orbit (mirrored) | 7 | 8 | 306 |
-| 19 | Impossible (mirrored) | 10 | 9 | 400 |
-| 20 | The End | 11 | 10 | 400 |
+| 1 | Warm Up | 6 | 0 | 144 |
+| 2 | Crossfire | 9 | 2 | 156 |
+| 3 | Pillars | 9 | 3 | 192 |
+| 4 | Orbit | 12 | 4 | 204 |
+| 5 | Hardest | 18 | 5 | 264 |
+| 6 | Reverse (mirrored) | 9 | 1 | 168 |
+| 7 | Crossfire II (mirrored) | 12 | 3 | 182 |
+| 8 | Slalom (mirrored) | 12 | 5 | 224 |
+| 9 | Ring of Fire (mirrored) | 15 | 6 | 238 |
+| 10 | Gauntlet (mirrored) | 24 | 7 | 308 |
+| 11 | Crossfire III | 15 | 4 | 218 |
+| 12 | Pillar Hell | 15 | 5 | 256 |
+| 13 | Orbit II | 18 | 7 | 272 |
+| 14 | Onslaught | 27 | 8 | 352 |
+| 15 | Bullet Hell (mirrored) | 15 | 3 | 227 |
+| 16 | Crossfire IV (mirrored) | 18 | 5 | 246 |
+| 17 | Pillar Storm (mirrored) | 18 | 7 | 302 |
+| 18 | Final Orbit (mirrored) | 21 | 8 | 306 |
+| 19 | Impossible (mirrored) | 30 | 9 | 400 |
+| 20 | The End | 33 | 10 | 400 |
 
 ## Rules
 
