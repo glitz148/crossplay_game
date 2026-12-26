@@ -40,7 +40,11 @@ if [ -z "$code" ]; then
 fi
 
 for i in 1 2 3; do
-  timeout 120 "$GODOT" --headless --path . res://tests/online_test.tscn -- --role=client --code="$code" --players=4 > "$LOG_DIR/client$i.log" 2>&1 &
+  extra=""
+  if [ "$i" -eq 1 ]; then
+    extra="--actor"
+  fi
+  timeout 120 "$GODOT" --headless --path . res://tests/online_test.tscn -- --role=client --code="$code" --players=4 $extra > "$LOG_DIR/client$i.log" 2>&1 &
   client_pids="$client_pids $!"
 done
 

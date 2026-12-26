@@ -16,6 +16,9 @@ const EVALUATION_INTERVAL := 0.1
 const WIN_RETURN_DELAY := 4.0
 const COIN_RESET_LOCKOUT := 0.75
 const PORTAL_COOLDOWN := 1.25
+const OBJECTIVE_DISTANCE := 30.0
+const BUTTON_DURATION := 6.0
+const BUTTON_SYNC_INTERVAL := 0.1
 
 @onready var features_node = $Features
 @onready var walls_node: Node2D = $Walls
@@ -47,6 +50,19 @@ var deaths := 0
 var invuln_until: Dictionary = {}
 var player_spawn: Dictionary = {}
 var portal_cooldown_until: Dictionary = {}
+var lava_cells: Dictionary = {}
+var lava_positions: Array[Vector2] = []
+var switch_positions: Array[Vector2] = []
+var button_positions: Array[Vector2] = []
+var switch_states: Array = []
+var button_until: Array = []
+var button_remaining: Array = []
+var button_latches: Dictionary = {}
+var button_sync_timer := 0.0
+var gate_bodies: Array = []
+var gate_shapes: Array = []
+var gate_kinds: Array = []
+var gate_open_states: Array = []
 
 var solved := false
 var win_timer := -1.0
@@ -67,6 +83,8 @@ func _ready() -> void:
 	_parse_level()
 	features_node.setup(room, room_index, goal_rect)
 	_build_walls()
+	_initialize_objectives()
+	_apply_objectives()
 	_build_enemies(room.get("enemies", []))
 	_build_coins()
 	_build_hud()
@@ -83,6 +101,7 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if NetworkManager.is_host:
 		enemy_time += delta
+		_update_button_remaining()
 		for i in range(enemies.size()):
 			enemy_positions[i] = _enemy_pos(enemy_data[i], enemy_time)
 			enemies[i].position = enemy_positions[i]
@@ -91,9 +110,15 @@ func _physics_process(delta: float) -> void:
 			enemy_sync_timer = 0.0
 			NetworkManager.broadcast_rpc(self, "sync_enemies", [PackedVector2Array(enemy_positions)])
 		if not solved:
+			_check_objectives()
 			_check_portals()
 			_check_deaths()
 			_check_coins()
+			_apply_objectives()
+			button_sync_timer += delta
+			if button_sync_timer >= BUTTON_SYNC_INTERVAL:
+				button_sync_timer = 0.0
+				_sync_button_remaining()
 		if win_timer > 0.0:
 			win_timer -= delta
 			if win_timer <= 0.0:
@@ -108,6 +133,9 @@ func _physics_process(delta: float) -> void:
 		for i in range(enemies.size()):
 			if i < enemy_targets.size():
 				enemies[i].position = enemies[i].position.lerp(enemy_targets[i], clampf(delta * 12.0, 0.0, 1.0))
+		for i in range(button_remaining.size()):
+			button_remaining[i] = maxf(0.0, float(button_remaining[i]) - delta)
+		_apply_objectives()
 
 
 func _parse_level() -> void:
@@ -127,6 +155,13 @@ func _parse_level() -> void:
 				"G":
 					var tile_rect := Rect2(Vector2(tile) * TILE, Vector2(TILE, TILE))
 					goal_rect = goal_rect.merge(tile_rect) if goal_rect.size != Vector2.ZERO else tile_rect
+				"L":
+					lava_cells[tile] = true
+					lava_positions.append(_tile_center(tile))
+				"S":
+					switch_positions.append(_tile_center(tile))
+				"B":
+					button_positions.append(_tile_center(tile))
 	if goal_rect.size != Vector2.ZERO:
 		goal_rect = goal_rect.grow(10.0)
 
@@ -135,19 +170,25 @@ func _build_walls() -> void:
 	for y in range(grid.size()):
 		var row: String = grid[y]
 		for x in range(row.length()):
-			if row[x] != "#":
+			var cell := row[x]
+			if cell != "#" and cell != "D" and cell != "E":
 				continue
 			var body := StaticBody2D.new()
 			body.collision_layer = 1
 			body.collision_mask = 0
 			body.position = _tile_center(Vector2i(x, y))
-			body.name = "Wall_%d_%d" % [x, y]
+			body.name = "Wall_%d_%d" % [x, y] if cell == "#" else "Gate_%d_%d" % [x, y]
 			var shape := CollisionShape2D.new()
 			var rect := RectangleShape2D.new()
 			rect.size = Vector2(TILE, TILE)
 			shape.shape = rect
 			body.add_child(shape)
 			walls_node.add_child(body)
+			if cell == "D" or cell == "E":
+				gate_bodies.append(body)
+				gate_shapes.append(shape)
+				gate_kinds.append(cell)
+				gate_open_states.append(false)
 
 
 func _build_enemies(defs: Array) -> void:
@@ -233,7 +274,7 @@ func _build_hud() -> void:
 	var hint := Label.new()
 	hint.position = Vector2(16, 682)
 	hint.add_theme_font_size_override("font_size", 16)
-	hint.text = "Move: WASD / Arrows / joystick    Cyan: boost    Purple: portal    Collect all coins + team in goal    Death resets coins"
+	hint.text = "WASD / joystick    Cyan: boost    Purple: portal    Lava kills    Switches/buttons open gates    Death resets coins"
 	layer.add_child(hint)
 	var leave_button := Button.new()
 	leave_button.text = "Leave Game"
@@ -331,6 +372,10 @@ func _check_deaths() -> void:
 		if enemy_time < float(invuln_until.get(peer_id, 0.0)):
 			continue
 		var pos := _server_view_position(player)
+		var tile := Vector2i(floori(pos.x / TILE), floori(pos.y / TILE))
+		if lava_cells.has(tile):
+			_kill_player(peer_id)
+			continue
 		for epos in enemy_positions:
 			if pos.distance_to(epos) < HIT_DISTANCE:
 				_kill_player(peer_id)
@@ -384,6 +429,85 @@ func _check_portals() -> void:
 		NetworkManager.broadcast_rpc(self, "sync_teleport", [peer_id, target])
 
 
+func _initialize_objectives() -> void:
+	for i in range(switch_positions.size()):
+		switch_states.append(false)
+	for i in range(button_positions.size()):
+		button_until.append(0.0)
+		button_remaining.append(0.0)
+
+
+func _update_button_remaining() -> void:
+	for i in range(button_until.size()):
+		button_remaining[i] = maxf(0.0, float(button_until[i]) - enemy_time)
+
+
+func _sync_button_remaining() -> void:
+	NetworkManager.broadcast_rpc(self, "sync_buttons", [PackedFloat32Array(button_remaining)])
+
+
+func _check_objectives() -> void:
+	var switches_changed := false
+	for i in range(switch_positions.size()):
+		if switch_states[i]:
+			continue
+		for player in players_node.get_children():
+			if _server_view_position(player).distance_to(switch_positions[i]) < OBJECTIVE_DISTANCE:
+				switch_states[i] = true
+				switches_changed = true
+				break
+	if switches_changed:
+		NetworkManager.broadcast_rpc(self, "sync_switches", [switch_states])
+	var buttons_changed := false
+	for i in range(button_positions.size()):
+		for player in players_node.get_children():
+			var key := "%d:%d" % [player.peer_id, i]
+			var inside := _server_view_position(player).distance_to(button_positions[i]) < OBJECTIVE_DISTANCE
+			if inside and not bool(button_latches.get(key, false)):
+				button_until[i] = enemy_time + BUTTON_DURATION
+				buttons_changed = true
+			button_latches[key] = inside
+	if buttons_changed:
+		_update_button_remaining()
+		_sync_button_remaining()
+
+
+func _switches_complete() -> bool:
+	for state in switch_states:
+		if not state:
+			return false
+	return true
+
+
+func _buttons_active() -> bool:
+	if button_positions.is_empty():
+		return true
+	for remaining in button_remaining:
+		if float(remaining) > 0.0:
+			return true
+	return false
+
+
+func _objectives_complete() -> bool:
+	return _switches_complete() and _buttons_active()
+
+
+func _apply_objectives() -> void:
+	features_node.set_objectives(switch_states, button_remaining)
+	_update_gates()
+	_apply_hud()
+
+
+func _update_gates() -> void:
+	for i in range(gate_bodies.size()):
+		var open := _switches_complete() if gate_kinds[i] == "D" else _buttons_active()
+		if open == gate_open_states[i]:
+			continue
+		gate_open_states[i] = open
+		gate_bodies[i].set_deferred("collision_layer", 0 if open else 1)
+		gate_shapes[i].set_deferred("disabled", open)
+
+
 func _check_coins() -> void:
 	if enemy_time < coin_lockout_until:
 		return
@@ -407,6 +531,8 @@ func _check_win() -> void:
 	for state in coin_collected:
 		if not state:
 			return
+	if not _objectives_complete():
+		return
 	if not _all_players_in_goal():
 		return
 	solved = true
@@ -437,6 +563,17 @@ func _apply_hud() -> void:
 			NetworkManager.players.size(),
 			NetworkManager.MAX_PLAYERS,
 		]
+		if not switch_positions.is_empty():
+			var active := 0
+			for state in switch_states:
+				if state:
+					active += 1
+			hud_status.text += "    Switches: %d/%d" % [active, switch_states.size()]
+		if not button_positions.is_empty():
+			var remaining := 0.0
+			for value in button_remaining:
+				remaining = maxf(remaining, float(value))
+			hud_status.text += "    Button: %.1fs" % remaining
 	if hud_win != null:
 		hud_win.visible = solved
 		if room_index + 1 < room_count:
@@ -476,6 +613,18 @@ func player_died(peer_id: int, total: int) -> void:
 func sync_coins(states: Array) -> void:
 	coin_collected = states
 	_apply_coins()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_switches(states: Array) -> void:
+	switch_states = states
+	_apply_objectives()
+
+
+@rpc("authority", "call_remote", "unreliable")
+func sync_buttons(remaining: PackedFloat32Array) -> void:
+	button_remaining = Array(remaining)
+	_apply_objectives()
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -531,6 +680,8 @@ func request_snapshot() -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	rpc_id(sender, "sync_snapshot", {
 		"coins": coin_collected.duplicate(),
+		"switches": switch_states.duplicate(),
+		"buttons": PackedFloat32Array(button_remaining),
 		"deaths": deaths,
 		"solved": solved,
 	})
@@ -539,7 +690,9 @@ func request_snapshot() -> void:
 @rpc("authority", "call_remote", "reliable")
 func sync_snapshot(snapshot: Dictionary) -> void:
 	coin_collected = snapshot["coins"]
+	switch_states = snapshot.get("switches", [])
+	button_remaining = Array(snapshot.get("buttons", PackedFloat32Array()))
 	deaths = snapshot["deaths"]
 	solved = snapshot["solved"]
 	_apply_coins()
-	_apply_hud()
+	_apply_objectives()

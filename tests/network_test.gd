@@ -81,6 +81,53 @@ func _expected_portals(room: int) -> int:
 	return LevelDataScript.ROOMS[room].get("portals", []).size()
 
 
+func _expected_cells(room: int, cell: String) -> int:
+	var count := 0
+	for row in LevelDataScript.ROOMS[room]["grid"]:
+		count += row.count(cell)
+	return count
+
+
+func _first_room_with(cell: String) -> int:
+	for i in range(LevelDataScript.ROOMS.size()):
+		if _expected_cells(i, cell) > 0:
+			return i
+	return -1
+
+
+func _gates_open(game) -> bool:
+	for open in game.gate_open_states:
+		if not open:
+			return false
+	return true
+
+
+func _activate_objectives(game, timeout: float) -> bool:
+	var waited := 0.0
+	game.local_player.position = game.player_spawn.get(game.local_player.peer_id, Vector2(128, 128))
+	await get_tree().create_timer(0.2).timeout
+	waited += 0.2
+	for i in range(game.switch_positions.size()):
+		if game.switch_states[i]:
+			continue
+		game.local_player.position = game.switch_positions[i]
+		var activated: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.switch_states[i], 3.0)
+		if not activated:
+			return false
+		waited += 0.2
+		if waited > timeout:
+			return false
+	for i in range(game.button_positions.size()):
+		game.local_player.position = game.button_positions[i]
+		var activated: bool = await _poll(func() -> bool: return is_instance_valid(game) and float(game.button_remaining[i]) > 0.0, 3.0)
+		if not activated:
+			return false
+		waited += 0.2
+		if waited > timeout:
+			return false
+	return game._objectives_complete()
+
+
 func _goal_pos(game, fraction: float) -> Vector2:
 	var r: Rect2 = game.goal_rect
 	return r.position + r.size * Vector2(fraction, 0.5)
@@ -183,6 +230,10 @@ func _run_host() -> void:
 		_check(game.coins.size() == _expected_coins(room), "room %d has %d coins" % [room + 1, _expected_coins(room)])
 		_check(game.features_node.boost_pads.size() == _expected_boosts(room), "room %d has %d boost pads" % [room + 1, _expected_boosts(room)])
 		_check(game.features_node.portal_pairs.size() == _expected_portals(room), "room %d has %d portal pairs" % [room + 1, _expected_portals(room)])
+		_check(game.lava_positions.size() == _expected_cells(room, "L"), "room %d has %d lava tiles" % [room + 1, _expected_cells(room, "L")])
+		_check(game.switch_positions.size() == _expected_cells(room, "S"), "room %d has %d switches" % [room + 1, _expected_cells(room, "S")])
+		_check(game.button_positions.size() == _expected_cells(room, "B"), "room %d has %d buttons" % [room + 1, _expected_cells(room, "B")])
+		_check(game.gate_bodies.size() == _expected_cells(room, "D") + _expected_cells(room, "E"), "room %d has synchronized gates" % (room + 1))
 		if room > 0:
 			for peer_id in game.player_spawn:
 				game.invuln_until[peer_id] = game.enemy_time + 60.0
@@ -264,11 +315,48 @@ func _run_host() -> void:
 			_check(done_ack, "client acknowledges synchronized coin reset")
 			for peer_id in game.player_spawn:
 				game.invuln_until[peer_id] = game.enemy_time + 60.0
+		if room == _first_room_with("L") and not game.lava_positions.is_empty() and not game.coin_positions.is_empty():
+			game.local_player.position = game.coin_positions[0]
+			await _poll(func() -> bool: return is_instance_valid(game) and game.coin_collected[0], 3.0)
+			var lava_baseline: int = game.deaths
+			game.invuln_until[HOST_ID] = 0.0
+			game.local_player.position = game.lava_positions[0]
+			var lava_died: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > lava_baseline and _no_coins_collected(game), 5.0)
+			_check(lava_died, "lava kills host and resets collected coins")
+			for peer_id in game.player_spawn:
+				game.invuln_until[peer_id] = game.enemy_time + 60.0
 		if _expected_coins(room) > 0:
 			var collected: bool = await _collect_all_coins(game, 20.0)
 			_check(collected, "host collects all coins in room %d" % (room + 1))
 			if not collected:
 				return
+		if _expected_cells(room, "S") > 0 or _expected_cells(room, "B") > 0:
+			if room == _first_room_with("S"):
+				game.local_player.position = host_goal
+				var remote_objective = _find_remote_player(game)
+				var client_ready: bool = await _poll(func() -> bool: return is_instance_valid(remote_objective) and remote_objective.remote_target.distance_to(client_goal) < 40.0, 6.0)
+				_check(client_ready, "host sees client waiting before objectives")
+				if client_ready:
+					await get_tree().create_timer(0.6).timeout
+					_check(not game.solved, "goal does not count before multiplayer objectives")
+				var client_objectives: bool = await _poll(func() -> bool: return is_instance_valid(game) and game._objectives_complete(), 20.0)
+				_check(client_objectives, "host registers client-activated switches")
+			else:
+				var host_objectives: bool = await _activate_objectives(game, 20.0)
+				_check(host_objectives, "host activates multiplayer objectives in room %d" % (room + 1))
+			var gates_open: bool = await _poll(func() -> bool: return is_instance_valid(game) and _gates_open(game), 3.0)
+			_check(gates_open, "gates open on host in room %d" % (room + 1))
+			if room == _first_room_with("B"):
+				game.button_until[0] = game.enemy_time + 0.2
+				game.local_player.position = game.player_spawn.get(HOST_ID, Vector2(128, 128))
+				var expired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game._buttons_active(), 3.0)
+				_check(expired, "timed button expires and closes host gates")
+				var remote_button = _find_remote_player(game)
+				var button_ack := _reset_ack_pos(game)
+				var acknowledged: bool = await _poll(func() -> bool: return is_instance_valid(remote_button) and remote_button.remote_target.distance_to(button_ack) < 40.0, 6.0)
+				_check(acknowledged, "client acknowledges timed button expiry")
+				var reactivated: bool = await _activate_objectives(game, 10.0)
+				_check(reactivated and _gates_open(game), "host reactivates timed button and gates")
 		var solved: bool = await _hold_goal_until_solved(game, host_goal, 12.0)
 		_check(solved, "room %d solved on host (team in goal)" % (room + 1))
 		if not solved:
@@ -313,6 +401,10 @@ func _run_client() -> void:
 		_check(game.coins.size() == _expected_coins(room), "client room %d coin count" % (room + 1))
 		_check(game.features_node.boost_pads.size() == _expected_boosts(room), "client room %d boost pad count" % (room + 1))
 		_check(game.features_node.portal_pairs.size() == _expected_portals(room), "client room %d portal pair count" % (room + 1))
+		_check(game.lava_positions.size() == _expected_cells(room, "L"), "client room %d lava count" % (room + 1))
+		_check(game.switch_positions.size() == _expected_cells(room, "S"), "client room %d switch count" % (room + 1))
+		_check(game.button_positions.size() == _expected_cells(room, "B"), "client room %d button count" % (room + 1))
+		_check(game.gate_bodies.size() == _expected_cells(room, "D") + _expected_cells(room, "E"), "client room %d gate count" % (room + 1))
 		if room == 0:
 			if not game.features_node.boost_pads.is_empty():
 				var pad_pos: Vector2 = game.features_node.boost_pads[0]["position"]
@@ -397,6 +489,28 @@ func _run_client() -> void:
 			_check(coins_done, "client sees coins collected in room %d" % (room + 1))
 			if not coins_done:
 				return
+		if _expected_cells(room, "S") > 0 or _expected_cells(room, "B") > 0:
+			if room == _first_room_with("S"):
+				game.local_player.position = client_goal
+				var host_node = game.players_node.get_node_or_null("Player_%d" % HOST_ID)
+				var host_ready: bool = await _poll(func() -> bool: return is_instance_valid(host_node) and host_node.position.distance_to(_goal_pos(game, 0.35)) < 40.0, 6.0)
+				_check(host_ready, "client sees host waiting before objectives")
+				if host_ready:
+					await get_tree().create_timer(0.6).timeout
+					_check(not game.solved, "client goal waits for multiplayer objectives")
+				var client_objectives: bool = await _activate_objectives(game, 20.0)
+				_check(client_objectives, "client activates switches for the team")
+			else:
+				var synced_objectives: bool = await _poll(func() -> bool: return is_instance_valid(game) and game._objectives_complete(), 20.0)
+				_check(synced_objectives, "client sees host objectives in room %d" % (room + 1))
+			var gates_open: bool = await _poll(func() -> bool: return is_instance_valid(game) and _gates_open(game), 3.0)
+			_check(gates_open, "gates open on client in room %d" % (room + 1))
+			if room == _first_room_with("B"):
+				var expired: bool = await _poll(func() -> bool: return is_instance_valid(game) and not game._buttons_active(), 5.0)
+				_check(expired, "client sees timed button expire and gates close")
+				game.local_player.position = _reset_ack_pos(game)
+				var reactivated: bool = await _poll(func() -> bool: return is_instance_valid(game) and game._objectives_complete() and _gates_open(game), 10.0)
+				_check(reactivated, "client sees timed button reactivate and gates reopen")
 		var solved: bool = await _hold_goal_until_solved(game, client_goal, 12.0)
 		_check(solved, "room %d solved on client" % (room + 1))
 		if not solved:

@@ -58,6 +58,10 @@ var portal_pairs: Array = []
 var decor: Array = []
 var feature_cells: Dictionary = {}
 var elapsed := 0.0
+var switch_states: Array = []
+var button_remaining: Array = []
+var switch_gate_open := true
+var button_gate_open := true
 
 
 func setup(room: Dictionary, index: int, p_goal_rect: Rect2) -> void:
@@ -115,6 +119,22 @@ func portal_target_at(pos: Vector2):
 	return null
 
 
+func set_objectives(states: Array, remaining: Array) -> void:
+	switch_states = states
+	button_remaining = remaining
+	switch_gate_open = true
+	for state in switch_states:
+		if not state:
+			switch_gate_open = false
+			break
+	button_gate_open = button_remaining.is_empty()
+	for value in button_remaining:
+		if float(value) > 0.0:
+			button_gate_open = true
+			break
+	queue_redraw()
+
+
 func _tile_center(tile: Vector2i) -> Vector2:
 	return Vector2(tile) * TILE + Vector2(TILE, TILE) * 0.5
 
@@ -166,6 +186,27 @@ func _draw() -> void:
 			draw_line(Vector2(rect.position.x + 3, rect.end.y - 3), rect.end - Vector2(3, 3), theme["wall_shadow"], 2.0)
 			if (x + y) % 2 == 0:
 				draw_line(Vector2(rect.position.x + 32, rect.position.y + 8), Vector2(rect.position.x + 32, rect.end.y - 8), theme["wall_shadow"], 1.0)
+	for y in range(grid.size()):
+		var row: String = grid[y]
+		for x in range(row.length()):
+			if row[x] == "L":
+				_draw_lava(Rect2(x * TILE, y * TILE, TILE, TILE), x, y)
+	for y in range(grid.size()):
+		var row: String = grid[y]
+		for x in range(row.length()):
+			if row[x] == "D" or row[x] == "E":
+				_draw_gate(Rect2(x * TILE, y * TILE, TILE, TILE), row[x])
+	var switch_index := 0
+	var button_index := 0
+	for y in range(grid.size()):
+		var row: String = grid[y]
+		for x in range(row.length()):
+			if row[x] == "S":
+				_draw_switch(_tile_center(Vector2i(x, y)), switch_index)
+				switch_index += 1
+			elif row[x] == "B":
+				_draw_button(_tile_center(Vector2i(x, y)), button_index)
+				button_index += 1
 	if goal_rect.size != Vector2.ZERO:
 		var glow := 0.2 + sin(elapsed * 3.0) * 0.04
 		draw_rect(goal_rect, Color(0.18, 0.8, 0.44, glow))
@@ -232,3 +273,53 @@ func _draw_portal(pos: Vector2) -> void:
 	draw_arc(pos, 22.0 * pulse, elapsed * 1.8, elapsed * 1.8 + PI * 1.35, 32, Color("d7a1ff"), 3.0)
 	draw_arc(pos, 15.0 * pulse, -elapsed * 2.2, -elapsed * 2.2 + PI * 1.2, 24, Color("75e6ff"), 2.0)
 	draw_circle(pos, 4.0, Color.WHITE)
+
+
+
+func _draw_lava(rect: Rect2, x: int, y: int) -> void:
+	var pulse := 0.5 + sin(elapsed * 2.2 + x * 0.7 + y * 0.4) * 0.5
+	draw_rect(rect, Color("641c1c"))
+	draw_rect(rect.grow(-4.0), Color(0.95, 0.2 + pulse * 0.15, 0.04, 0.9))
+	for i in range(3):
+		var bx := rect.position.x + 14.0 + i * 17.0 + sin(elapsed * 1.7 + i + x) * 4.0
+		var by := rect.position.y + 18.0 + fposmod(elapsed * 13.0 + i * 19.0 + y * 7.0, 30.0)
+		draw_circle(Vector2(bx, by), 3.0 + pulse * 2.0, Color("ffd166"))
+	draw_line(rect.position + Vector2(8, 46), rect.position + Vector2(26, 30), Color(1.0, 0.75, 0.2, 0.65), 2.0)
+	draw_line(rect.position + Vector2(26, 30), rect.position + Vector2(42, 40), Color(1.0, 0.75, 0.2, 0.65), 2.0)
+	draw_line(rect.position + Vector2(42, 40), rect.position + Vector2(56, 22), Color(1.0, 0.75, 0.2, 0.65), 2.0)
+
+
+func _draw_gate(rect: Rect2, kind: String) -> void:
+	var open := switch_gate_open if kind == "D" else button_gate_open
+	if open:
+		draw_rect(rect.grow(-5.0), Color(0.2, 0.9, 0.5, 0.08))
+		draw_line(rect.position + Vector2(5, 5), Vector2(rect.end.x - 5, rect.position.y + 5), Color(0.2, 0.9, 0.5, 0.65), 2.0)
+		draw_line(Vector2(rect.position.x + 5, rect.end.y - 5), rect.end - Vector2(5, 5), Color(0.2, 0.9, 0.5, 0.65), 2.0)
+		return
+	draw_rect(rect.grow(-4.0), Color(0.12, 0.08, 0.16, 0.9))
+	for i in range(4):
+		var x := rect.position.x + 10.0 + i * 14.0
+		draw_line(Vector2(x, rect.position.y + 4), Vector2(x, rect.end.y - 4), Color("e67e22"), 5.0)
+	draw_rect(rect.grow(-3.0), Color("f39c12"), false, 2.0)
+
+
+func _draw_switch(pos: Vector2, index: int) -> void:
+	var active := index < switch_states.size() and bool(switch_states[index])
+	var color := Color("2ecc71") if active else Color("55d6ff")
+	draw_circle(pos, 21.0, _alpha(color, 0.14))
+	draw_arc(pos, 20.0, 0.0, TAU, 32, color, 3.0)
+	var direction := Vector2(0.8, -0.6) if active else Vector2(-0.8, -0.6)
+	draw_line(pos, pos + direction * 15.0, color, 4.0)
+	draw_circle(pos + direction * 15.0, 4.0, color)
+
+
+func _draw_button(pos: Vector2, index: int) -> void:
+	var remaining := float(button_remaining[index]) if index < button_remaining.size() else 0.0
+	var active := remaining > 0.0
+	var color := Color("f39c12") if active else Color("d67cff")
+	var pulse := 1.0 + sin(elapsed * 6.0) * 0.08 if active else 1.0
+	draw_circle(pos, 22.0, _alpha(color, 0.15))
+	draw_arc(pos, 21.0, 0.0, TAU, 32, color, 3.0)
+	draw_circle(pos, 12.0 * pulse, _alpha(color, 0.85))
+	if active:
+		draw_arc(pos, 26.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(remaining / 6.0, 0.0, 1.0), 32, Color("ffe08a"), 2.0)
