@@ -73,6 +73,14 @@ func _expected_coins(room: int) -> int:
 	return count
 
 
+func _expected_boosts(room: int) -> int:
+	return LevelDataScript.ROOMS[room].get("boosts", []).size()
+
+
+func _expected_portals(room: int) -> int:
+	return LevelDataScript.ROOMS[room].get("portals", []).size()
+
+
 func _goal_pos(game, fraction: float) -> Vector2:
 	var r: Rect2 = game.goal_rect
 	return r.position + r.size * Vector2(fraction, 0.5)
@@ -83,6 +91,28 @@ func _all_coins(game) -> bool:
 		if not state:
 			return false
 	return true
+
+
+func _no_coins_collected(game) -> bool:
+	for state in game.coin_collected:
+		if state:
+			return false
+	return true
+
+
+func _coins_visible(game) -> bool:
+	for coin in game.coins:
+		if coin.collected or not coin.visible or coin.scale != Vector2.ONE:
+			return false
+	return true
+
+
+func _reset_ack_pos(game) -> Vector2:
+	return Vector2(game.world_rect.size.x - 96.0, 96.0)
+
+
+func _reset_done_ack_pos(game) -> Vector2:
+	return Vector2(96.0, game.world_rect.size.y - 96.0)
 
 
 func _hold_goal_until_solved(game, pos: Vector2, timeout: float) -> bool:
@@ -151,7 +181,21 @@ func _run_host() -> void:
 		var client_goal := _goal_pos(game, 0.65)
 		_check(game.enemies.size() == _expected_enemies(room), "room %d has %d enemies" % [room + 1, _expected_enemies(room)])
 		_check(game.coins.size() == _expected_coins(room), "room %d has %d coins" % [room + 1, _expected_coins(room)])
+		_check(game.features_node.boost_pads.size() == _expected_boosts(room), "room %d has %d boost pads" % [room + 1, _expected_boosts(room)])
+		_check(game.features_node.portal_pairs.size() == _expected_portals(room), "room %d has %d portal pairs" % [room + 1, _expected_portals(room)])
+		if room > 0:
+			for peer_id in game.player_spawn:
+				game.invuln_until[peer_id] = game.enemy_time + 60.0
 		if room == 0:
+			if not game.features_node.boost_pads.is_empty():
+				var pad_pos: Vector2 = game.features_node.boost_pads[0]["position"]
+				game.local_player.position = pad_pos
+				var boosted: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.boosted, 3.0)
+				_check(boosted, "host speed pad boosts player")
+				game.local_player.position = game.player_spawn.get(HOST_ID, Vector2(128, 128))
+				var unboosted: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and not game.local_player.boosted, 3.0)
+				_check(unboosted, "host boost ends away from speed pad")
+				_check(game.speed_multiplier_at(Vector2(-100, -100)) == 1.0, "host speed multiplier defaults to normal")
 			var enemy_start: Vector2 = game.enemy_positions[0]
 			var enemy_moves: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.enemy_positions[0].distance_to(enemy_start) > 20.0, 4.0)
 			_check(enemy_moves, "host enemies patrol (positions update)")
@@ -174,6 +218,21 @@ func _run_host() -> void:
 			game.local_player.position = game.enemies[0].position
 			await get_tree().create_timer(0.5).timeout
 			_check(game.deaths == deaths_after, "respawn invulnerability prevents instant re-death")
+			if not game.features_node.portal_pairs.is_empty():
+				for peer_id in game.player_spawn:
+					game.invuln_until[peer_id] = game.enemy_time + 30.0
+				var pair: Dictionary = game.features_node.portal_pairs[0]
+				var portal_a: Vector2 = pair["a"]
+				var portal_b: Vector2 = pair["b"]
+				game.local_player.position = portal_a
+				var host_portal: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(portal_b) < 12.0, 4.0)
+				_check(host_portal, "host portal teleports to linked exit")
+				game.portal_cooldown_until[HOST_ID] = game.enemy_time + 30.0
+				var remote_portal = _find_remote_player(game)
+				var client_portal: bool = await _poll(func() -> bool: return is_instance_valid(remote_portal) and remote_portal.remote_target.distance_to(portal_b) < 12.0, 8.0)
+				_check(client_portal, "host teleports client through linked portal")
+				if is_instance_valid(remote_portal):
+					game.portal_cooldown_until[remote_portal.peer_id] = game.enemy_time + 30.0
 		if room == 1:
 			game.local_player.position = host_goal
 			var remote1 = _find_remote_player(game)
@@ -182,6 +241,29 @@ func _run_host() -> void:
 			if client_in_goal:
 				await get_tree().create_timer(0.6).timeout
 				_check(not game.solved, "goal does not count before coins collected")
+		if room == 1 and _expected_coins(room) >= 2:
+			var remote_reset = _find_remote_player(game)
+			var reset_ack := _reset_ack_pos(game)
+			var reset_done_ack := _reset_done_ack_pos(game)
+			var prepared := true
+			for i in range(2):
+				game.local_player.position = game.coin_positions[i]
+				var coin_ready: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.coin_collected[i], 3.0)
+				prepared = prepared and coin_ready
+			_check(prepared, "host collects two coins before death reset")
+			var acknowledged: bool = await _poll(func() -> bool: return is_instance_valid(remote_reset) and remote_reset.remote_target.distance_to(reset_ack) < 40.0, 6.0)
+			_check(acknowledged, "client acknowledges collected coins before reset")
+			var baseline_reset: int = game.deaths
+			game.invuln_until[HOST_ID] = 0.0
+			game.local_player.position = game.enemies[0].position
+			var reset: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths > baseline_reset and _no_coins_collected(game), 5.0)
+			_check(reset, "death resets every coin on host")
+			var reset_visible: bool = await _poll(func() -> bool: return is_instance_valid(game) and _coins_visible(game), 2.0)
+			_check(reset_visible, "reset coins are visible again on host")
+			var done_ack: bool = await _poll(func() -> bool: return is_instance_valid(remote_reset) and remote_reset.remote_target.distance_to(reset_done_ack) < 40.0, 6.0)
+			_check(done_ack, "client acknowledges synchronized coin reset")
+			for peer_id in game.player_spawn:
+				game.invuln_until[peer_id] = game.enemy_time + 60.0
 		if _expected_coins(room) > 0:
 			var collected: bool = await _collect_all_coins(game, 20.0)
 			_check(collected, "host collects all coins in room %d" % (room + 1))
@@ -229,7 +311,15 @@ func _run_client() -> void:
 		var client_goal := _goal_pos(game, 0.65)
 		_check(game.enemies.size() == _expected_enemies(room), "client room %d enemy count" % (room + 1))
 		_check(game.coins.size() == _expected_coins(room), "client room %d coin count" % (room + 1))
+		_check(game.features_node.boost_pads.size() == _expected_boosts(room), "client room %d boost pad count" % (room + 1))
+		_check(game.features_node.portal_pairs.size() == _expected_portals(room), "client room %d portal pair count" % (room + 1))
 		if room == 0:
+			if not game.features_node.boost_pads.is_empty():
+				var pad_pos: Vector2 = game.features_node.boost_pads[0]["position"]
+				game.local_player.position = pad_pos
+				var boosted: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.boosted, 3.0)
+				_check(boosted, "client speed pad boosts player")
+				game.local_player.position = CLIENT_SPAWN_R1
 			var enemy_start: Vector2 = game.enemies[0].position
 			var enemy_moves: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.enemies[0].position.distance_to(enemy_start) > 20.0, 5.0)
 			_check(enemy_moves, "client sees enemies move (position sync)")
@@ -273,6 +363,16 @@ func _run_client() -> void:
 			_check(respawned, "client respawns at spawn point")
 			var host_died: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths >= 2, 10.0)
 			_check(host_died, "client sees host death (broadcast)")
+			if not game.features_node.portal_pairs.is_empty():
+				var pair: Dictionary = game.features_node.portal_pairs[0]
+				var portal_a: Vector2 = pair["a"]
+				var portal_b: Vector2 = pair["b"]
+				var host_node = game.players_node.get_node_or_null("Player_%d" % HOST_ID)
+				var host_portal_seen: bool = await _poll(func() -> bool: return is_instance_valid(host_node) and host_node.position.distance_to(portal_b) < 12.0, 6.0)
+				_check(host_portal_seen, "client sees host portal teleport")
+				game.local_player.position = portal_a
+				var client_portal: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.local_player != null and game.local_player.position.distance_to(portal_b) < 12.0, 6.0)
+				_check(client_portal, "client portal teleports to linked exit")
 		if room == 1:
 			var host_goal := _goal_pos(game, 0.35)
 			var host_node = game.players_node.get_node_or_null("Player_1")
@@ -283,6 +383,15 @@ func _run_client() -> void:
 			game.local_player.position = client_goal
 			await get_tree().create_timer(0.6).timeout
 			_check(not game.solved, "goal does not count before coins collected")
+		if room == 1 and _expected_coins(room) >= 2:
+			var saw_coins: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.coin_collected.size() >= 2 and game.coin_collected[0] and game.coin_collected[1], 8.0)
+			_check(saw_coins, "client sees coins collected before death")
+			game.local_player.position = _reset_ack_pos(game)
+			var reset_seen: bool = await _poll(func() -> bool: return is_instance_valid(game) and _no_coins_collected(game), 8.0)
+			_check(reset_seen, "client sees every coin reset after death")
+			var reset_visible: bool = await _poll(func() -> bool: return is_instance_valid(game) and _coins_visible(game), 2.0)
+			_check(reset_visible, "reset coins are visible again on client")
+			game.local_player.position = _reset_done_ack_pos(game)
 		if _expected_coins(room) > 0:
 			var coins_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _all_coins(game), 20.0)
 			_check(coins_done, "client sees coins collected in room %d" % (room + 1))

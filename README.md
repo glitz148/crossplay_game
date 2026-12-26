@@ -2,7 +2,7 @@
 
 A top-down 2D cooperative dodging game for **up to 4 players**, inspired by *World's Hardest Game*. Built with **Godot 4** (GDScript, no plugins, no external assets — all visuals are drawn in code).
 
-Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN; everyone else joins by IP. **Touchscreen supported** (on-screen joystick).
+Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score and **all collected coins respawn for everyone**. Every room has two cyan speed pads, four animated visual themes with cosmetic props, and odd-numbered rooms add linked purple portals. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN; everyone else joins by IP. **Touchscreen supported** (on-screen joystick).
 
 ## Requirements
 
@@ -31,6 +31,8 @@ Touch controls appear automatically on touch devices / mobile exports. Landscape
 
 ## The 20 levels
 
+Every room has **2 boost pads**; odd-numbered rooms also have **1 linked portal pair**. Themes cycle through Harbor, Sunset, Toxic, and Arcade.
+
 | # | Room | Enemies | Coins | Max speed |
 |---|---|---|---|---|
 | 1 | Warm Up | 6 | 0 | 144 |
@@ -57,8 +59,12 @@ Touch controls appear automatically on touch devices / mobile exports. Landscape
 ## Rules
 
 - **Enemies** patrol back and forth along waypoint paths (some loop around a circuit). Touching one costs you a respawn at your spawn point and +1 to the team death counter.
+- **Death resets coins:** every collected coin in the room respawns for the whole team whenever any player dies. A 0.75 s pickup lockout makes the reset visible and prevents instant re-collection.
 - **Spawn protection:** 2 s at room start and 1.5 s after each respawn, so you can't be spawn-camped.
-- **Coins** must ALL be collected before the goal counts — split up and grab them while dodging.
+- **Coins** must ALL be collected before the goal counts — split up and grab them while dodging, and protect your progress by staying alive.
+- **Boost pads:** cyan pads multiply your movement speed by **1.5×** while you stand on them. Their chevrons show a suggested direction.
+- **Portals:** purple ring pairs teleport you to the linked exit. Teleports are host-synchronized and have a 1.25 s cooldown to prevent immediate bounce-back.
+- **Themes and decor:** four color themes, animated ambient motes, lamps, plants, crates, and floor decals make each room distinct. Decor is cosmetic and has no collision.
 - **Win a room:** every player standing inside the green goal zone at the same time (with all coins collected). Rooms auto-advance; after room 20 you return to the lobby.
 
 ## Project structure
@@ -68,10 +74,10 @@ project.godot              Config, autoloads (InputSetup, NetworkManager, TouchI
 scenes/
   main.tscn                Root: swaps between lobby and game screens (rebuilds game per room)
   lobby.tscn               Lobby UI (host/join/start/leave, player list)
-  game.tscn                Game world containers (Walls, Enemies, Coins, Players)
+  game.tscn                Game world containers (Features, Walls, Enemies, Coins, Players)
   player.tscn              CharacterBody2D player (top-down, circle collider)
   enemy.tscn               Patrolling enemy visual (red circle)
-  coin.tscn                Collectible coin visual (gold, pulsing)
+  coin.tscn                Collectible coin visual (gold, pulsing, respawns on death)
 scripts/
   input_setup.gd           Registers keyboard input actions in code
   network_manager.gd       Autoload: ENet host/join, player registry, room progression, lobby RPCs
@@ -80,11 +86,12 @@ scripts/
   main.gd                  Screen switching on network signals (with retire grace period)
   lobby.gd                 Lobby UI logic
   game.gd                  Level building, enemy patrol math, server-authoritative
-                           deaths/coins/win logic, and all gameplay RPCs
-  player.gd                Local movement (keyboard + touch), position sync, death flash
+                           deaths/coins/portals/win logic, and all gameplay RPCs
+  room_features.gd         Animated themes, cosmetic decor, boost pads, and portal visuals
+  player.gd                Local movement (keyboard + touch), boosts, position sync, death flash
   enemy.gd                 Enemy visual
-  coin.gd                  Coin visual + collect animation
-  level_data.gd            ASCII room definitions + enemy patrol data (edit levels here!)
+  coin.gd                  Coin visual + collect/reset animations
+  level_data.gd            ASCII rooms + enemies, boost pads, and portals (edit levels here!)
 tests/
   network_test.gd/.tscn    Headless two-process integration test (plays through all 20 rooms)
 ```
@@ -92,10 +99,11 @@ tests/
 ## Networking model
 
 - **Star topology over ENet** (UDP, port `7000`, max 4 peers). Clients only talk to the host; the host relays.
-- **Host is authoritative** for enemies, deaths, coins, and the win condition.
+- **Host is authoritative** for enemies, deaths, coins, portals, and the win condition.
 - **Enemies** are computed on the host from deterministic patrol math (ping-pong or loop along waypoints) and broadcast at **20 Hz** (unreliable); clients interpolate smoothly.
 - **Movement is client-authoritative**: each player moves locally and sends positions to the host 20×/sec; the host rebroadcasts to the other clients, which interpolate. Deaths are judged on the host using the latest synced positions.
-- **Deaths:** the host detects enemy contact, tells the victim to respawn (targeted reliable RPC), and broadcasts the death for the counter + red flash effect.
+- **Deaths:** the host detects enemy contact, tells the victim to respawn (targeted reliable RPC), resets every collected coin, reliably syncs the coin states, and broadcasts the death for the counter + red flash effect.
+- **Portals:** the host detects portal contact for local and remote players, then reliably broadcasts the linked exit position so every client teleports the same player.
 - **Late joiners** get the player list + current room, then request a state snapshot (coins, deaths, solved).
 
 ### RPC reference
@@ -107,15 +115,16 @@ tests/
 | Game | `relay_position` / `apply_position` | client → host → clients | Position sync (unreliable, 20 Hz) |
 | Game | `sync_enemies` | host → clients | Enemy positions (unreliable, 20 Hz) |
 | Game | `respawn_me` | host → victim | Respawn at spawn point |
+| Game | `sync_teleport` | host → all | Linked portal exit for one player |
 | Game | `player_died` | host → all | Death event + counter + flash |
-| Game | `sync_coins` | host → clients | Coin collected states |
+| Game | `sync_coins` | host → clients | Coin collected/reset states |
 | Game | `sync_solved` | host → clients | Room completed |
 | Game | `spawn_player` / `despawn_player` | host → clients | Mid-game join/leave |
 | Game | `request_snapshot` / `sync_snapshot` | client ↔ host | State for late joiners |
 
 ## Edit or add rooms
 
-Rooms live in `scripts/level_data.gd` (`ROOMS`). Each room has a `name`, a `grid` (ASCII), and an `enemies` array.
+Rooms live in `scripts/level_data.gd` (`ROOMS`). Each room has a `name`, a `grid` (ASCII), an `enemies` array, a `boosts` array, and a `portals` array. Visual themes cycle automatically by room index; cosmetic decor is generated deterministically from the floor layout.
 
 ASCII legend (each character = one 64×64 tile):
 
@@ -138,11 +147,25 @@ Enemy definition format:
 - `phase`: starting offset along the path in pixels (desyncs identical patrols).
 - `loop`: if `true`, the path closes back to the first waypoint and repeats (orbits) instead of ping-ponging.
 
-Keep every row the same length, enclose the map in walls, and keep enemy paths out of walls and away from spawn points. Add a room to `ROOMS` and it joins the rotation automatically.
+Room feature format:
+
+```gdscript
+"boosts": [
+	{"cell": [18, 1], "dir": [-1, 0]},
+],
+"portals": [
+	{"a": [18, 3], "b": [1, 8]},
+],
+```
+
+- `boosts`: `cell` is the pad's tile coordinate; `dir` is a unit vector controlling the animated chevrons. Standing anywhere on the pad grants the speed multiplier.
+- `portals`: `a` and `b` are linked tile coordinates. Stepping into either ring teleports the player to the other.
+
+Keep every row the same length, enclose the map in walls, and keep enemy paths out of walls and away from spawn points. Place features on plain floor and keep them clear of spawns, coins, goals, other features, and patrol routes. Add a room to `ROOMS` and it joins the rotation automatically.
 
 ## Tests
 
-A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, goal-requires-coins, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
+A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, **death-triggered coin resets on both peers**, boost-pad movement state, **host/client portal teleports + synchronization**, goal-requires-coins, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
 
 ```bash
 # Terminal 1 (host)

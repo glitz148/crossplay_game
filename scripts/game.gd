@@ -14,7 +14,10 @@ const START_INVULN := 2.0
 const ENEMY_SYNC_INTERVAL := 0.05
 const EVALUATION_INTERVAL := 0.1
 const WIN_RETURN_DELAY := 4.0
+const COIN_RESET_LOCKOUT := 0.75
+const PORTAL_COOLDOWN := 1.25
 
+@onready var features_node = $Features
 @onready var walls_node: Node2D = $Walls
 @onready var enemies_node: Node2D = $Enemies
 @onready var coins_node: Node2D = $Coins
@@ -38,10 +41,12 @@ var enemy_sync_timer := 0.0
 var coins: Array = []
 var coin_positions: Array = []
 var coin_collected: Array = []
+var coin_lockout_until := 0.0
 
 var deaths := 0
 var invuln_until: Dictionary = {}
 var player_spawn: Dictionary = {}
+var portal_cooldown_until: Dictionary = {}
 
 var solved := false
 var win_timer := -1.0
@@ -59,6 +64,7 @@ func _ready() -> void:
 	room_name = room["name"]
 	grid = room["grid"]
 	_parse_level()
+	features_node.setup(room, room_index, goal_rect)
 	_build_walls()
 	_build_enemies(room.get("enemies", []))
 	_build_coins()
@@ -71,7 +77,6 @@ func _ready() -> void:
 	elif NetworkManager.is_online():
 		rpc_id(1, "request_snapshot")
 	_apply_hud()
-	queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
@@ -85,6 +90,7 @@ func _physics_process(delta: float) -> void:
 			enemy_sync_timer = 0.0
 			rpc("sync_enemies", PackedVector2Array(enemy_positions))
 		if not solved:
+			_check_portals()
 			_check_deaths()
 			_check_coins()
 		if win_timer > 0.0:
@@ -226,7 +232,7 @@ func _build_hud() -> void:
 	var hint := Label.new()
 	hint.position = Vector2(16, 682)
 	hint.add_theme_font_size_override("font_size", 16)
-	hint.text = "Move: WASD / Arrows / touch joystick    Avoid the red enemies!    Collect every coin, then get the whole team into the green zone"
+	hint.text = "Move: WASD / Arrows / joystick    Cyan: boost    Purple: portal    Collect all coins + team in goal    Death resets coins"
 	layer.add_child(hint)
 	var leave_button := Button.new()
 	leave_button.text = "Leave Game"
@@ -271,6 +277,7 @@ func _spawn_player(peer_id: int, info: Dictionary, index: int) -> void:
 
 func _enable_camera(player) -> void:
 	var camera := Camera2D.new()
+	camera.name = "Camera2D"
 	camera.position_smoothing_enabled = true
 	camera.position_smoothing_speed = 8.0
 	camera.limit_left = 0
@@ -333,15 +340,52 @@ func _kill_player(peer_id: int) -> void:
 	deaths += 1
 	invuln_until[peer_id] = enemy_time + RESPAWN_INVULN
 	var spawn: Vector2 = player_spawn.get(peer_id, Vector2(128, 128))
+	var player = players_node.get_node_or_null("Player_%d" % peer_id)
+	if player != null:
+		player.remote_target = spawn
+		player.has_remote_target = true
 	if peer_id == multiplayer.get_unique_id():
 		respawn_me(spawn)
 	else:
 		rpc_id(peer_id, "respawn_me", spawn)
+	_reset_coins()
 	player_died(peer_id, deaths)
 	rpc("player_died", peer_id, deaths)
 
 
+func _reset_coins() -> void:
+	var had_collected := false
+	for i in range(coin_collected.size()):
+		if coin_collected[i]:
+			had_collected = true
+		coin_collected[i] = false
+	if not had_collected:
+		return
+	coin_lockout_until = enemy_time + COIN_RESET_LOCKOUT
+	_apply_coins()
+	rpc("sync_coins", coin_collected)
+
+
+func speed_multiplier_at(pos: Vector2) -> float:
+	return features_node.speed_multiplier_at(pos)
+
+
+func _check_portals() -> void:
+	for player in players_node.get_children():
+		var peer_id: int = player.peer_id
+		if enemy_time < float(portal_cooldown_until.get(peer_id, 0.0)):
+			continue
+		var target = features_node.portal_target_at(_server_view_position(player))
+		if target == null:
+			continue
+		portal_cooldown_until[peer_id] = enemy_time + PORTAL_COOLDOWN
+		sync_teleport(peer_id, target)
+		rpc("sync_teleport", peer_id, target)
+
+
 func _check_coins() -> void:
+	if enemy_time < coin_lockout_until:
+		return
 	var changed := false
 	for i in range(coin_positions.size()):
 		if coin_collected[i]:
@@ -400,26 +444,6 @@ func _apply_hud() -> void:
 			hud_win.text = "You beat all %d rooms! Returning to lobby..." % room_count
 
 
-func _draw() -> void:
-	draw_rect(world_rect, Color("1e272e"))
-	var x := 0
-	while x <= int(world_rect.size.x):
-		draw_line(Vector2(x, 0), Vector2(x, world_rect.size.y), Color(1, 1, 1, 0.05))
-		x += TILE
-	var y := 0
-	while y <= int(world_rect.size.y):
-		draw_line(Vector2(0, y), Vector2(world_rect.size.x, y), Color(1, 1, 1, 0.05))
-		y += TILE
-	for row_y in range(grid.size()):
-		var row: String = grid[row_y]
-		for row_x in range(row.length()):
-			if row[row_x] == "#":
-				draw_rect(Rect2(row_x * TILE, row_y * TILE, TILE, TILE), Color("4b6584"))
-	if goal_rect.size != Vector2.ZERO:
-		draw_rect(goal_rect, Color(0.18, 0.8, 0.44, 0.25))
-		draw_rect(goal_rect, Color(0.18, 0.8, 0.44, 0.9), false, 3.0)
-
-
 @rpc("authority", "call_remote", "unreliable")
 func sync_enemies(positions: PackedVector2Array) -> void:
 	enemy_targets = Array(positions)
@@ -428,10 +452,14 @@ func sync_enemies(positions: PackedVector2Array) -> void:
 @rpc("authority", "call_remote", "reliable")
 func respawn_me(pos: Vector2) -> void:
 	if local_player != null:
-		local_player.position = pos
-		local_player.velocity = Vector2.ZERO
-		local_player.remote_target = pos
-		local_player.has_remote_target = true
+		local_player.teleport_to(pos)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_teleport(peer_id: int, pos: Vector2) -> void:
+	var player = players_node.get_node_or_null("Player_%d" % peer_id)
+	if player != null:
+		player.teleport_to(pos)
 
 
 @rpc("authority", "call_remote", "reliable")

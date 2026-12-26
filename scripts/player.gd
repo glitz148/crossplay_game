@@ -12,6 +12,7 @@ var input_enabled := false
 var remote_target := Vector2.ZERO
 var has_remote_target := false
 var sync_timer := 0.0
+var boosted := false
 
 
 func setup(p_peer_id: int, p_name: String, p_color_index: int, p_game) -> void:
@@ -37,6 +38,8 @@ func _ready() -> void:
 
 
 func _draw() -> void:
+	if boosted:
+		draw_arc(Vector2.ZERO, 23.0, 0.0, TAU, 32, Color("55d6ff"), 2.0)
 	draw_circle(Vector2.ZERO, 18.0, body_color)
 	draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 32, Color(0, 0, 0, 0.6), 2.0)
 
@@ -47,7 +50,14 @@ func _physics_process(delta: float) -> void:
 			var dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 			if TouchInput.enabled:
 				dir = (dir + TouchInput.move_vector).limit_length(1.0)
-			velocity = dir * SPEED
+			var multiplier := 1.0
+			if game != null:
+				multiplier = game.speed_multiplier_at(position)
+			var is_boosted := multiplier > 1.0
+			if is_boosted != boosted:
+				boosted = is_boosted
+				queue_redraw()
+			velocity = dir * SPEED * multiplier
 			move_and_slide()
 			sync_timer += delta
 			if sync_timer >= SYNC_INTERVAL and game != null and NetworkManager.is_online():
@@ -58,6 +68,16 @@ func _physics_process(delta: float) -> void:
 					game.rpc_id(1, "relay_position", position)
 	elif has_remote_target:
 		position = position.lerp(remote_target, clampf(delta * 10.0, 0.0, 1.0))
+
+
+func teleport_to(pos: Vector2) -> void:
+	position = pos
+	velocity = Vector2.ZERO
+	remote_target = pos
+	has_remote_target = true
+	var camera := get_node_or_null("Camera2D")
+	if camera != null:
+		camera.reset_smoothing()
 
 
 func flash_death() -> void:

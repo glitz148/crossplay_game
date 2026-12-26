@@ -2,6 +2,7 @@ extends Node2D
 
 var collected := false
 var pulse := 0.0
+var collect_tween: Tween = null
 
 
 func _process(delta: float) -> void:
@@ -14,13 +15,16 @@ func set_collected(value: bool) -> void:
 	if collected == value:
 		return
 	collected = value
+	if collect_tween != null and collect_tween.is_valid():
+		collect_tween.kill()
 	if collected:
-		var tween := create_tween()
-		tween.tween_property(self, "scale", Vector2.ZERO, 0.15)
-		tween.tween_callback(hide)
+		collect_tween = create_tween()
+		collect_tween.tween_property(self, "scale", Vector2.ZERO, 0.15)
+		collect_tween.tween_callback(hide)
 	else:
 		scale = Vector2.ONE
 		show()
+		pulse = 0.0
 	queue_redraw()
 
 
