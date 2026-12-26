@@ -1,11 +1,8 @@
 extends Node
 
 const HOST_ID := 1
-const ROOM_ENEMIES := [2, 3, 3, 4, 6]
-const ROOM_COINS := [0, 2, 3, 4, 5]
-const GOAL_HOST := [Vector2(1060, 512), Vector2(1060, 512), Vector2(1130, 512), Vector2(870, 384), Vector2(1060, 640)]
-const GOAL_CLIENT := [Vector2(1110, 512), Vector2(1110, 512), Vector2(1175, 512), Vector2(920, 384), Vector2(1110, 640)]
 const CLIENT_SPAWN_R1 := Vector2(224, 288)
+const LevelDataScript := preload("res://scripts/level_data.gd")
 const TouchControlsScript := preload("res://scripts/touch_controls.gd")
 
 var role := ""
@@ -17,7 +14,7 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--role="):
 			role = arg.trim_prefix("--role=")
-	print("TEST START role=", role)
+	print("TEST START role=", role, " rooms=", LevelDataScript.ROOMS.size())
 	main_node = preload("res://scenes/main.tscn").instantiate()
 	add_child(main_node)
 	if role == "host":
@@ -63,6 +60,22 @@ func _find_remote_player(game):
 func _wait_room_change(old_game, expected_index: int) -> bool:
 	var old_id: int = old_game.get_instance_id()
 	return await _poll(func() -> bool: return NetworkManager.current_room == expected_index and main_node.game != null and main_node.game.get_instance_id() != old_id, 10.0)
+
+
+func _expected_enemies(room: int) -> int:
+	return LevelDataScript.ROOMS[room]["enemies"].size()
+
+
+func _expected_coins(room: int) -> int:
+	var count := 0
+	for row in LevelDataScript.ROOMS[room]["grid"]:
+		count += row.count("C")
+	return count
+
+
+func _goal_pos(game, fraction: float) -> Vector2:
+	var r: Rect2 = game.goal_rect
+	return r.position + r.size * Vector2(fraction, 0.5)
 
 
 func _all_coins(game) -> bool:
@@ -124,7 +137,8 @@ func _run_host() -> void:
 	if not game_ready:
 		return
 	var game = main_node.game
-	for room in range(5):
+	var room_count := LevelDataScript.ROOMS.size()
+	for room in range(room_count):
 		if room > 0:
 			var old_game = game
 			game.win_timer = 0.5
@@ -133,8 +147,10 @@ func _run_host() -> void:
 			if not advanced:
 				return
 			game = main_node.game
-		_check(game.enemies.size() == ROOM_ENEMIES[room], "room %d has %d enemies" % [room + 1, ROOM_ENEMIES[room]])
-		_check(game.coins.size() == ROOM_COINS[room], "room %d has %d coins" % [room + 1, ROOM_COINS[room]])
+		var host_goal := _goal_pos(game, 0.35)
+		var client_goal := _goal_pos(game, 0.65)
+		_check(game.enemies.size() == _expected_enemies(room), "room %d has %d enemies" % [room + 1, _expected_enemies(room)])
+		_check(game.coins.size() == _expected_coins(room), "room %d has %d coins" % [room + 1, _expected_coins(room)])
 		if room == 0:
 			var enemy_start: Vector2 = game.enemy_positions[0]
 			var enemy_moves: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.enemy_positions[0].distance_to(enemy_start) > 20.0, 4.0)
@@ -159,19 +175,19 @@ func _run_host() -> void:
 			await get_tree().create_timer(0.5).timeout
 			_check(game.deaths == deaths_after, "respawn invulnerability prevents instant re-death")
 		if room == 1:
-			game.local_player.position = GOAL_HOST[room]
+			game.local_player.position = host_goal
 			var remote1 = _find_remote_player(game)
-			var client_in_goal: bool = await _poll(func() -> bool: return is_instance_valid(remote1) and remote1.remote_target.distance_to(GOAL_CLIENT[room]) < 40.0, 6.0)
+			var client_in_goal: bool = await _poll(func() -> bool: return is_instance_valid(remote1) and remote1.remote_target.distance_to(client_goal) < 40.0, 6.0)
 			_check(client_in_goal, "host sees client waiting in goal")
 			if client_in_goal:
 				await get_tree().create_timer(0.6).timeout
 				_check(not game.solved, "goal does not count before coins collected")
-		if ROOM_COINS[room] > 0:
-			var collected: bool = await _collect_all_coins(game, 15.0)
+		if _expected_coins(room) > 0:
+			var collected: bool = await _collect_all_coins(game, 20.0)
 			_check(collected, "host collects all coins in room %d" % (room + 1))
 			if not collected:
 				return
-		var solved: bool = await _hold_goal_until_solved(game, GOAL_HOST[room], 12.0)
+		var solved: bool = await _hold_goal_until_solved(game, host_goal, 12.0)
 		_check(solved, "room %d solved on host (team in goal)" % (room + 1))
 		if not solved:
 			return
@@ -201,7 +217,8 @@ func _run_client() -> void:
 	if not game_ready:
 		return
 	var game = main_node.game
-	for room in range(5):
+	var room_count := LevelDataScript.ROOMS.size()
+	for room in range(room_count):
 		if room > 0:
 			var old_game = game
 			var advanced: bool = await _wait_room_change(old_game, room)
@@ -209,8 +226,9 @@ func _run_client() -> void:
 			if not advanced:
 				return
 			game = main_node.game
-		_check(game.enemies.size() == ROOM_ENEMIES[room], "client room %d enemy count" % (room + 1))
-		_check(game.coins.size() == ROOM_COINS[room], "client room %d coin count" % (room + 1))
+		var client_goal := _goal_pos(game, 0.65)
+		_check(game.enemies.size() == _expected_enemies(room), "client room %d enemy count" % (room + 1))
+		_check(game.coins.size() == _expected_coins(room), "client room %d coin count" % (room + 1))
 		if room == 0:
 			var enemy_start: Vector2 = game.enemies[0].position
 			var enemy_moves: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.enemies[0].position.distance_to(enemy_start) > 20.0, 5.0)
@@ -256,20 +274,21 @@ func _run_client() -> void:
 			var host_died: bool = await _poll(func() -> bool: return is_instance_valid(game) and game.deaths >= 2, 10.0)
 			_check(host_died, "client sees host death (broadcast)")
 		if room == 1:
+			var host_goal := _goal_pos(game, 0.35)
 			var host_node = game.players_node.get_node_or_null("Player_1")
-			var host_in_goal: bool = await _poll(func() -> bool: return is_instance_valid(host_node) and host_node.position.distance_to(GOAL_HOST[room]) < 40.0, 6.0)
+			var host_in_goal: bool = await _poll(func() -> bool: return is_instance_valid(host_node) and host_node.position.distance_to(host_goal) < 40.0, 6.0)
 			_check(host_in_goal, "client sees host waiting in goal")
 			if not host_in_goal:
 				return
-			game.local_player.position = GOAL_CLIENT[room]
+			game.local_player.position = client_goal
 			await get_tree().create_timer(0.6).timeout
 			_check(not game.solved, "goal does not count before coins collected")
-		if ROOM_COINS[room] > 0:
-			var coins_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _all_coins(game), 15.0)
+		if _expected_coins(room) > 0:
+			var coins_done: bool = await _poll(func() -> bool: return is_instance_valid(game) and _all_coins(game), 20.0)
 			_check(coins_done, "client sees coins collected in room %d" % (room + 1))
 			if not coins_done:
 				return
-		var solved: bool = await _hold_goal_until_solved(game, GOAL_CLIENT[room], 12.0)
+		var solved: bool = await _hold_goal_until_solved(game, client_goal, 12.0)
 		_check(solved, "room %d solved on client" % (room + 1))
 		if not solved:
 			return

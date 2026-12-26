@@ -397,7 +397,7 @@ func _apply_hud() -> void:
 		if room_index + 1 < room_count:
 			hud_win.text = "Room complete! Next room..."
 		else:
-			hud_win.text = "You beat all 5 rooms! Returning to lobby..."
+			hud_win.text = "You beat all %d rooms! Returning to lobby..." % room_count
 
 
 func _draw() -> void:

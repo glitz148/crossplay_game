@@ -2,7 +2,7 @@
 
 A top-down 2D cooperative dodging game for **up to 4 players**, inspired by *World's Hardest Game*. Built with **Godot 4** (GDScript, no plugins, no external assets — all visuals are drawn in code).
 
-Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score. Five levels of increasing difficulty, played back-to-back. One player hosts over LAN; everyone else joins by IP. **Touchscreen supported** (on-screen joystick).
+Dodge patrolling red enemies, collect every coin, and get the **whole team** into the green goal zone. One touch from an enemy and you **respawn at the start** (with a short invulnerability window) — the team death counter keeps score. 20 levels of escalating difficulty, played back-to-back. Later levels add mirrored layouts, extra phase-offset patrollers on the same lines, more coins placed directly on patrol routes, and enemies faster than the player (up to 400 px/s vs your 260). One player hosts over LAN; everyone else joins by IP. **Touchscreen supported** (on-screen joystick).
 
 ## Requirements
 
@@ -17,7 +17,7 @@ Dodge patrolling red enemies, collect every coin, and get the **whole team** int
    - **Host:** enter your name → **Host Game**. The status line shows your LAN IP(s) — share one with the other players.
    - **Everyone else:** enter the host's IP → **Join Game**.
    - **Host:** press **Start Game** (solo start is allowed for practice).
-4. Survive all five rooms; after the last one everyone returns to the lobby.
+4. Survive all 20 rooms; after the last one everyone returns to the lobby.
 5. Same-machine test: host, then run a second instance and join via `127.0.0.1`.
 
 ## Controls
@@ -29,22 +29,37 @@ Dodge patrolling red enemies, collect every coin, and get the **whole team** int
 
 Touch controls appear automatically on touch devices / mobile exports. Landscape orientation is set for handhelds.
 
-## The five rooms
+## The 20 levels
 
-| # | Room | Enemies | Coins | Difficulty |
+| # | Room | Enemies | Coins | Max speed |
 |---|---|---|---|---|
-| 1 | Warm Up | 2 slow horizontal patrollers | 0 | Learn to dodge |
-| 2 | Crossfire | 2 vertical + 1 horizontal patroller | 2 | Weave between lines, time the coin grab |
-| 3 | Pillars | 3 patrollers around wall pillars | 3 | Slalom with cover |
-| 4 | Orbit | 1 looping orbiter around the goal + 3 patrollers | 4 | Time your goal entry |
-| 5 | Hardest | 6 fast patrollers (up to 220 px/s) | 5 | Everything at once |
+| 1 | Warm Up | 2 | 0 | 144 |
+| 2 | Crossfire | 3 | 2 | 156 |
+| 3 | Pillars | 3 | 3 | 192 |
+| 4 | Orbit | 4 | 4 | 204 |
+| 5 | Hardest | 6 | 5 | 264 |
+| 6 | Reverse (mirrored) | 3 | 1 | 168 |
+| 7 | Crossfire II (mirrored) | 4 | 3 | 182 |
+| 8 | Slalom (mirrored) | 4 | 5 | 224 |
+| 9 | Ring of Fire (mirrored) | 5 | 6 | 238 |
+| 10 | Gauntlet (mirrored) | 8 | 7 | 308 |
+| 11 | Crossfire III | 5 | 4 | 218 |
+| 12 | Pillar Hell | 5 | 5 | 256 |
+| 13 | Orbit II | 6 | 7 | 272 |
+| 14 | Onslaught | 9 | 8 | 352 |
+| 15 | Bullet Hell (mirrored) | 5 | 3 | 227 |
+| 16 | Crossfire IV (mirrored) | 6 | 5 | 246 |
+| 17 | Pillar Storm (mirrored) | 6 | 7 | 302 |
+| 18 | Final Orbit (mirrored) | 7 | 8 | 306 |
+| 19 | Impossible (mirrored) | 10 | 9 | 400 |
+| 20 | The End | 11 | 10 | 400 |
 
 ## Rules
 
 - **Enemies** patrol back and forth along waypoint paths (some loop around a circuit). Touching one costs you a respawn at your spawn point and +1 to the team death counter.
 - **Spawn protection:** 2 s at room start and 1.5 s after each respawn, so you can't be spawn-camped.
 - **Coins** must ALL be collected before the goal counts — split up and grab them while dodging.
-- **Win a room:** every player standing inside the green goal zone at the same time (with all coins collected). Rooms auto-advance; after room 5 you return to the lobby.
+- **Win a room:** every player standing inside the green goal zone at the same time (with all coins collected). Rooms auto-advance; after room 20 you return to the lobby.
 
 ## Project structure
 
@@ -71,7 +86,7 @@ scripts/
   coin.gd                  Coin visual + collect animation
   level_data.gd            ASCII room definitions + enemy patrol data (edit levels here!)
 tests/
-  network_test.gd/.tscn    Headless two-process integration test (plays through all 5 rooms)
+  network_test.gd/.tscn    Headless two-process integration test (plays through all 20 rooms)
 ```
 
 ## Networking model
@@ -127,7 +142,7 @@ Keep every row the same length, enclose the map in walls, and keep enemy paths o
 
 ## Tests
 
-A headless integration test runs a real host and client over loopback UDP and **plays through all five rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, goal-requires-coins, team goal wins, room progression through all 5 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
+A headless integration test runs a real host and client over loopback UDP and **plays through all 20 rooms**, verifying: registration, spawning, position sync both directions, enemy patrol + position sync, client and host deaths, respawn at spawn, respawn invulnerability, coin collection + sync, goal-requires-coins, team goal wins, room progression through all 20 rooms, return to lobby, disconnects, and **simulated touchscreen joystick input**.
 
 ```bash
 # Terminal 1 (host)
