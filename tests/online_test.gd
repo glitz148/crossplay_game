@@ -341,6 +341,8 @@ func _validate_room(game, room: int) -> bool:
 		return _check(false, "room %d has a local player" % (room + 1)) and ok
 	ok = _check(game.enemies.size() == LevelDataScript.ROOMS[room]["enemies"].size(), "room %d enemy count" % (room + 1)) and ok
 	ok = _check(game.coins.size() == _expected_cells(room, "C"), "room %d coin count" % (room + 1)) and ok
+	if room == 3:
+		ok = _check(game.coins.size() == 2, "room 4 has a reduced two-coin requirement") and ok
 	ok = _check(game.features_node.boost_pads.size() == LevelDataScript.ROOMS[room].get("boosts", []).size(), "room %d boost count" % (room + 1)) and ok
 	ok = _check(game.features_node.portal_pairs.size() == LevelDataScript.ROOMS[room].get("portals", []).size(), "room %d portal count" % (room + 1)) and ok
 	ok = _check(game.spinner_data.size() == LevelDataScript.ROOMS[room].get("spinners", []).size(), "room %d spinner count" % (room + 1)) and ok

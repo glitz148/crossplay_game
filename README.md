@@ -79,7 +79,7 @@ Every room has **32 internal pillars** and **2 boost pads**; odd-numbered rooms 
 | 1 | Warm Up | 6 | 0 | 144 |
 | 2 | Crossfire | 9 | 2 | 156 |
 | 3 | Pillars Maze | 9 | 3 | 192 |
-| 4 | Orbit Switches | 12 | 4 | 204 |
+| 4 | Orbit Switches | 12 | 2 | 204 |
 | 5 | Hardest Lava | 18 | 5 | 264 |
 | 6 | Reverse Spin (mirrored) | 9 | 1 | 168 |
 | 7 | Crossfire II Buttons (mirrored) | 12 | 3 | 182 |

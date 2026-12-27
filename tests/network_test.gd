@@ -331,6 +331,8 @@ func _run_host() -> void:
 		var client_goal := _goal_pos(game, 0.65)
 		_check(game.enemies.size() == _expected_enemies(room), "room %d has %d enemies" % [room + 1, _expected_enemies(room)])
 		_check(game.coins.size() == _expected_coins(room), "room %d has %d coins" % [room + 1, _expected_coins(room)])
+		if room == 3:
+			_check(game.coins.size() == 2, "room 4 has a reduced two-coin requirement")
 		_check(game.features_node.boost_pads.size() == _expected_boosts(room), "room %d has %d boost pads" % [room + 1, _expected_boosts(room)])
 		_check(game.features_node.portal_pairs.size() == _expected_portals(room), "room %d has %d portal pairs" % [room + 1, _expected_portals(room)])
 		_check(game.spinner_data.size() == _expected_spinners(room), "room %d has %d spinning bars" % [room + 1, _expected_spinners(room)])
@@ -593,6 +595,8 @@ func _run_client() -> void:
 		var client_goal := _goal_pos(game, 0.65)
 		_check(game.enemies.size() == _expected_enemies(room), "client room %d enemy count" % (room + 1))
 		_check(game.coins.size() == _expected_coins(room), "client room %d coin count" % (room + 1))
+		if room == 3:
+			_check(game.coins.size() == 2, "client room 4 has a reduced two-coin requirement")
 		_check(game.features_node.boost_pads.size() == _expected_boosts(room), "client room %d boost pad count" % (room + 1))
 		_check(game.features_node.portal_pairs.size() == _expected_portals(room), "client room %d portal pair count" % (room + 1))
 		_check(game.spinner_data.size() == _expected_spinners(room), "client room %d spinning bar count" % (room + 1))
