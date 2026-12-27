@@ -28,7 +28,7 @@ alignment = 1
 [node name="Title" type="Label" parent="VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 32
-text = "Crossplay Puzzle - Co-op Lobby"
+text = "Crossplay Dodge - Co-op Lobby"
 horizontal_alignment = 1
 
 [node name="NameRow" type="HBoxContainer" parent="VBox"]
@@ -61,6 +61,21 @@ layout_mode = 2
 text = "127.0.0.1"
 placeholder_text = "e.g. 192.168.1.5"
 
+[node name="CodeRow" type="HBoxContainer" parent="VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="CodeLabel" type="Label" parent="VBox/CodeRow"]
+layout_mode = 2
+text = "Room code:"
+
+[node name="CodeEdit" type="LineEdit" parent="VBox/CodeRow"]
+custom_minimum_size = Vector2(220, 0)
+layout_mode = 2
+max_length = 6
+placeholder_text = "6-character code"
+
 [node name="Buttons" type="HBoxContainer" parent="VBox"]
 layout_mode = 2
 theme_override_constants/separation = 12
@@ -82,6 +97,19 @@ text = "Start Game"
 layout_mode = 2
 text = "Leave"
 
+[node name="OnlineButtons" type="HBoxContainer" parent="VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="OnlineHostButton" type="Button" parent="VBox/OnlineButtons"]
+layout_mode = 2
+text = "Host Online"
+
+[node name="OnlineJoinButton" type="Button" parent="VBox/OnlineButtons"]
+layout_mode = 2
+text = "Join with Code"
+
 [node name="Status" type="Label" parent="VBox"]
 layout_mode = 2
 text = "Host a game or join with the host's IP address."
@@ -99,5 +127,5 @@ horizontal_alignment = 1
 
 [node name="Hint" type="Label" parent="VBox"]
 layout_mode = 2
-text = "Up to 4 players. One player hosts; everyone else joins by IP on the same network."
+text = "Up to 4 players. LAN: share the host IP. Internet: share the 6-character room code."
 horizontal_alignment = 1
